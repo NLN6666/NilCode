@@ -8981,11 +8981,25 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     // can be steered; with no live turn (or only a synthetic one wrapping
     // background agent output) the message dispatches as a normal turn.
     const steerTurn: ClaudeAdapterShape["steerTurn"] = (input, options) => {
-      if (isClaudeCompactionCommand(input.input)) return sendTurn(input, options);
+      if (options?.expectedTurnId === undefined && isClaudeCompactionCommand(input.input))
+        return sendTurn(input, options);
       return withPendingDispatch(input, () =>
         Effect.gen(function* () {
           const context = yield* requireSession(input.threadId);
           const liveTurnState = context.turnState;
+          const staleTurnError = () =>
+            new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "turn/steer.stale",
+              issue:
+                "Claude's original turn ended while your message was preparing. It was not sent.",
+            });
+          if (
+            options?.expectedTurnId !== undefined &&
+            (liveTurnState?.turnId !== options.expectedTurnId || liveTurnState.synthetic === true)
+          ) {
+            return yield* staleTurnError();
+          }
           if (liveTurnState === undefined || liveTurnState.synthetic === true) {
             return yield* sendTurn(input);
           }
@@ -9001,13 +9015,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               ? undefined
               : current;
           };
-          const staleTurnError = () =>
-            new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "turn/steer.stale",
-              issue:
-                "Claude's original turn ended while your message was preparing. It was not sent.",
-            });
           const requireOriginalTurn = Effect.suspend(() => {
             const current = originalTurn();
             return current ? Effect.succeed(current) : Effect.fail(staleTurnError());
@@ -9056,7 +9063,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           // The queue is unbounded. Keep ownership validation and admission in
           // one callback so cooperative yielding cannot admit this steer to T2.
           const enqueued = yield* Effect.sync(() => {
-            if (!originalTurn()) return undefined;
+            if (!originalTurn() || options?.canSteer?.() === false) return undefined;
             const offered = Queue.offerUnsafe(context.promptQueue, {
               type: "message",
               message: steerMessage,

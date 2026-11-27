@@ -1,5 +1,6 @@
 import type {
   AdvisorModelSelection,
+  AdvisorProfile,
   AdvisorVerdict,
   ProviderStartOptions,
   ThreadId,
@@ -11,14 +12,12 @@ export interface AdvisorEvaluationInput {
   readonly mainThreadId: ThreadId;
   readonly modelSelection: AdvisorModelSelection;
   readonly cwd?: string | undefined;
-  /**
-   * Where the provider CLIs live, exactly as a main session resolves them.
-   *
-   * Without this the shadow session falls back to a bare command name, which
-   * the server process cannot resolve when the binary sits outside its PATH -
-   * the CLI then exits 127 before the advisor ever sees a prompt.
-   */
+  /** Strictly resolved launch options belonging to modelSelection.instanceId. */
   readonly providerOptions?: ProviderStartOptions | undefined;
+  /** User-configured review focus; cannot grant tools or override the verdict protocol. */
+  readonly instructions?: string;
+  /** Opt-in to isolated Git evidence or host-controlled project inspection. */
+  readonly context?: AdvisorProfile["context"];
   readonly delta: string;
   /**
    * What the user asked for, rendered from the thread's recent messages.
@@ -35,8 +34,8 @@ export interface AdvisorSessionShape {
   /**
    * Ask the advisor about one delta.
    *
-   * Stateless: there is nothing to start and nothing to forget. Each call is
-   * one prompt answered once.
+   * A bounded review session with its own evidence. No provider conversation
+   * or tool authority survives the evaluation.
    *
    * Never fails. The advisor is an observer: a broken advisor must degrade to
    * silence, never to a stalled or failed main turn. Every failure mode -

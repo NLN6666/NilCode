@@ -25,6 +25,8 @@ export { ADVISOR_ACTIVITY_KIND, ADVISOR_OBSERVATION_KIND };
 export const ADVISOR_OWN_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
   ADVISOR_ACTIVITY_KIND,
   ADVISOR_OBSERVATION_KIND,
+  "advisor.run",
+  "turn.steered",
 ]);
 
 export const ADVISOR_DIGEST_MAX_CHARS = 200;

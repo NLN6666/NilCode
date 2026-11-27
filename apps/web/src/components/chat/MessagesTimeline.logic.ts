@@ -2528,7 +2528,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === ba.createdAt &&
         a.message === ba.message &&
         a.note.severity === ba.note.severity &&
-        a.note.channel === ba.note.channel
+        a.note.channel === ba.note.channel &&
+        a.note.advisorId === ba.note.advisorId &&
+        a.note.advisorName === ba.note.advisorName
       );
     }
 

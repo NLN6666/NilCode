@@ -7,27 +7,54 @@ import { ClaudeModelSelection, CodexModelSelection } from "./orchestration";
 /**
  * Providers an advisor may run on.
  *
- * Deliberately narrower than `ModelSelection`. Only Codex and Claude report
- * `supportsNativeTurnSteering`; on every other provider the decider turns a
- * steer into "interrupt the running turn and requeue", which is destructive
- * rather than advisory. Narrowing the schema makes that configuration
- * unrepresentable instead of something a runtime check has to catch.
+ * Deliberately narrower than `ModelSelection`: the host has isolated reviewer
+ * execution and conditional same-turn delivery for Codex and Claude.
  */
 export const AdvisorModelSelection = Schema.Union([CodexModelSelection, ClaudeModelSelection]);
 export type AdvisorModelSelection = typeof AdvisorModelSelection.Type;
+
+export const AdvisorProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const AdvisorProfile = Schema.Struct({
+  id: AdvisorProfileId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  enabled: Schema.Boolean,
+  modelSelection: AdvisorModelSelection,
+  instructions: Schema.String.check(Schema.isMaxLength(8_000)),
+  trigger: Schema.Literals(["turn", "live"]),
+  delivery: Schema.Literals(["suggest", "steer", "continue"]),
+  context: Schema.Literals(["activity", "diff", "workspace"]),
+});
+export type AdvisorProfile = typeof AdvisorProfile.Type;
+
+export const DEFAULT_ADVISOR_PROFILE: AdvisorProfile = {
+  id: "default",
+  name: "Advisor",
+  enabled: true,
+  modelSelection: { provider: "codex", model: DEFAULT_MODEL_BY_PROVIDER.codex },
+  instructions: "",
+  trigger: "live",
+  delivery: "steer",
+  context: "activity",
+};
 
 export const AdvisorServerSettings = Schema.Struct({
   // Opt-in: advisor mode spends a second model's tokens on every turn, so an
   // install that never configures it must never start paying for it.
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
   modelSelection: AdvisorModelSelection.pipe(
-    Schema.withDecodingDefault(() => ({
-      provider: "codex" as const,
-      model: DEFAULT_MODEL_BY_PROVIDER.codex,
-    })),
+    Schema.withDecodingDefault(() => DEFAULT_ADVISOR_PROFILE.modelSelection),
   ),
+  // Absence preserves the legacy single advisor. An explicit empty list means
+  // the user deleted every advisor and must not recreate the legacy entry.
+  profiles: Schema.optionalKey(Schema.Array(AdvisorProfile).check(Schema.isMaxLength(16))),
 });
 export type AdvisorServerSettings = typeof AdvisorServerSettings.Type;
+
+export function resolveAdvisorProfiles(settings: AdvisorServerSettings): readonly AdvisorProfile[] {
+  return (
+    settings.profiles ?? [{ ...DEFAULT_ADVISOR_PROFILE, modelSelection: settings.modelSelection }]
+  );
+}
 
 export const DEFAULT_ADVISOR_SETTINGS: AdvisorServerSettings = Schema.decodeSync(
   AdvisorServerSettings,
@@ -84,10 +111,9 @@ export type AdvisorSeverity = typeof AdvisorSeverity.Type;
 /**
  * Where an accepted note is delivered.
  *
- * Maps onto Synara's existing dispatch modes rather than inventing a channel:
- *   - aside    -> dispatchMode "queue", folded in at the next turn boundary
- *   - steer    -> dispatchMode "steer", interrupts the live turn
- *   - preserve -> no dispatch at all; recorded as a visible activity card only
+ * An aside is carried into the next ordinary human turn, not sent by itself.
+ * Steer reaches the original live turn (or an explicitly opted-in follow-up);
+ * preserve only records a card.
  */
 export const ADVISOR_DELIVERY_CHANNELS = ["aside", "steer", "preserve"] as const;
 

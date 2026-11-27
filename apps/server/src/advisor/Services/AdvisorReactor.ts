@@ -4,7 +4,7 @@ export interface AdvisorReactorShape {
   /** Subscribe to domain events and begin watching threads. */
   readonly start: () => Effect.Effect<void, never, Scope.Scope>;
 
-  /** Resolve once every event admitted so far has been processed. */
+  /** Resolve after ingesting admitted events and settling their review jobs. */
   readonly drain: Effect.Effect<void>;
 }
 

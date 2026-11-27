@@ -16,6 +16,11 @@ semantics, and operation set follow that project's design.
 The work here is a reimplementation on a different stack (Effect, node-pty, and
 Synara's existing terminal manager) rather than a line-by-line copy.
 
+Synara's Advisors also follow Oh My Pi's advisor/watchdog design: independent
+reviewers, severity-graded delivery, interruption immunity, and output
+quarantine. The Codex and Claude execution, settings, and UI are Synara's
+implementation; they do not run Oh My Pi's `WATCHDOG.yml` or import its source.
+
 ```
 MIT License
 

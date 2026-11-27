@@ -5783,6 +5783,8 @@ export default function ChatView({
   const onRunProjectScriptFromHeader = useStableCallback((script: ProjectScript) => {
     void runProjectScript(script);
   });
+  const advisorPrimaryProvider =
+    serverThread?.session?.provider ?? serverThread?.modelSelection.provider;
   const setAdvisorOverride = useCallback(
     (advisorEnabled: AdvisorThreadOverride) => {
       const api = readNativeApi();
@@ -6841,7 +6843,9 @@ export default function ChatView({
                         interactionMode={interactionMode}
                         supportsFastMode={composerTraitSelection.caps.supportsFastMode}
                         fastModeEnabled={composerTraitSelection.fastModeEnabled}
-                        {...(serverThread
+                        {...(serverThread &&
+                        (advisorPrimaryProvider === "codex" ||
+                          advisorPrimaryProvider === "claudeAgent")
                           ? {
                               advisorOverride: serverThread.advisorEnabled ?? null,
                               onSetAdvisorOverride: setAdvisorOverride,

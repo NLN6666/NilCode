@@ -1797,6 +1797,14 @@ describe("ClaudeAdapterLive", () => {
         attachments: [],
       });
 
+      const stale = yield* adapter
+        .steerTurn(
+          { threadId: session.threadId, input: "Stale advisor note", attachments: [] },
+          { expectedTurnId: TurnId.makeUnsafe("another-turn") },
+        )
+        .pipe(Effect.flip);
+      assert.equal(stale._tag, "ProviderAdapterValidationError");
+
       const steered = yield* adapter.steerTurn({
         threadId: session.threadId,
         input: "Actually, focus on the tests",

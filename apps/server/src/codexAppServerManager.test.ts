@@ -3173,6 +3173,17 @@ describe("sendTurn", () => {
 });
 
 describe("steerTurn", () => {
+  it("does not start or steer a newer turn when the expected turn has settled", async () => {
+    const { manager, context, sendRequest } = createSendTurnHarness();
+    const original = "turn_original" as Parameters<typeof manager.steerTurn>[1];
+    const input = { threadId: asThreadId("thread_1"), input: "Old advisor note" };
+    await expect(manager.steerTurn(input, original)).rejects.toThrow("original Codex turn");
+    context.session.status = "running";
+    context.session.activeTurnId = "turn_new";
+    await expect(manager.steerTurn(input, original)).rejects.toThrow("original Codex turn");
+    expect(sendRequest).not.toHaveBeenCalled();
+  });
+
   it("steers the active Codex turn when the session is already running", async () => {
     const { manager, context, sendRequest } = createSendTurnHarness();
     context.session.status = "running";

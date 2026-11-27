@@ -1,6 +1,5 @@
 // FILE: advisorSettings.logic.ts
-// Purpose: Model and reasoning-level choices offered to the advisor, and parsing
-//          of the picker values.
+// Purpose: Account-local model choices and reasoning levels for advisor profiles.
 // Layer: Settings UI helpers
 //
 // The advisor is restricted to Codex and Claude because they are the only
@@ -8,21 +7,23 @@
 // interrupt-and-requeue, which discards the very turn the advisor was trying to
 // correct - so "advise mid-turn" would mean "destroy the work" instead.
 //
-// Provider and model are picked as one value rather than as two controls. The
-// contract pairs each provider with its own models, so a mismatched pair is not
-// representable; choosing them together means the UI cannot build one.
-
 import {
   CLAUDE_CODE_EFFORT_OPTIONS,
+  DEFAULT_MODEL_BY_PROVIDER,
   MODEL_OPTIONS_BY_PROVIDER,
   type AdvisorModelSelection,
   type ClaudeCodeEffort,
   type EffortOption,
+  type ProviderModelDescriptor,
 } from "@synara/contracts";
+import {
+  getRuntimeAwareModelCapabilities,
+  resolveRuntimeModelDescriptor,
+} from "~/components/chat/runtimeModelCapabilities";
 
 const ADVISOR_PROVIDERS = ["codex", "claudeAgent"] as const;
 
-type AdvisorProvider = (typeof ADVISOR_PROVIDERS)[number];
+export type AdvisorProvider = (typeof ADVISOR_PROVIDERS)[number];
 
 export interface AdvisorModelOption {
   readonly provider: AdvisorProvider;
@@ -43,6 +44,61 @@ export function advisorModelValue(selection: AdvisorModelSelection): string {
   return `${selection.provider}:${selection.model}`;
 }
 
+/** Preserve an existing selection even while its account's catalog is unavailable. */
+export function advisorModelChoices(
+  selection: AdvisorModelSelection,
+  accountModels: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+): ReadonlyArray<AdvisorModelOption> {
+  const options = accountModels.map((option) => ({
+    provider: selection.provider,
+    slug: option.slug,
+    name: option.name,
+  }));
+  return !selection.model || options.some((option) => option.slug === selection.model)
+    ? options
+    : [...options, { provider: selection.provider, slug: selection.model, name: selection.model }];
+}
+
+/** A deliberate account switch must not turn another account's private model into an option. */
+export function advisorSelectionForAccount(input: {
+  readonly current: AdvisorModelSelection;
+  readonly provider: AdvisorProvider;
+  readonly instanceId: string;
+  readonly models: ReadonlyArray<{ readonly slug: string }>;
+  readonly runtimeModels: ReadonlyArray<ProviderModelDescriptor> | undefined;
+  readonly remembered: AdvisorModelSelection | undefined;
+}): AdvisorModelSelection {
+  const { current, provider, instanceId, models, remembered } = input;
+  if (
+    remembered?.provider === provider &&
+    (remembered.instanceId ?? remembered.provider) === instanceId
+  ) {
+    return remembered;
+  }
+  const retainsModel =
+    current.provider === provider && models.some((model) => model.slug === current.model);
+  const model = retainsModel
+    ? current.model
+    : (models.find((option) => option.slug === DEFAULT_MODEL_BY_PROVIDER[provider])?.slug ??
+      models[0]?.slug ??
+      "");
+  const next: AdvisorModelSelection = retainsModel
+    ? withAdvisorDefaultEffort({ ...current, instanceId })
+    : { provider, instanceId, model };
+  const effort = retainsModel ? advisorExplicitEffort(current) : undefined;
+  return effort === undefined
+    ? next
+    : withAdvisorEffort(
+        next,
+        effort,
+        resolveRuntimeModelDescriptor({
+          provider,
+          model,
+          runtimeModels: input.runtimeModels,
+        }),
+      );
+}
+
 /**
  * Reasoning levels the advisor may run at: the plain API-effort ladder only.
  *
@@ -56,33 +112,39 @@ export function advisorModelValue(selection: AdvisorModelSelection): string {
  */
 export function advisorEffortOptions(
   selection: AdvisorModelSelection,
+  runtimeModel?: ProviderModelDescriptor,
 ): ReadonlyArray<EffortOption> {
-  const model = MODEL_OPTIONS_BY_PROVIDER[selection.provider].find(
-    (option) => option.slug === selection.model,
-  );
-  // MODEL_OPTIONS_BY_PROVIDER carries no type annotation, so inline capability
-  // objects infer as literals that have dropped the optional controlSource.
-  // Widening here restores the field the filter reads.
-  const levels: ReadonlyArray<EffortOption> = model?.capabilities.reasoningEffortLevels ?? [];
+  const levels = getRuntimeAwareModelCapabilities({
+    provider: selection.provider,
+    model: selection.model,
+    runtimeModel,
+  }).reasoningEffortLevels;
   return levels.filter(
-    (level) => level.controlSource === undefined || level.controlSource === "api-effort",
+    (level) =>
+      (level.controlSource === undefined || level.controlSource === "api-effort") &&
+      (selection.provider !== "claudeAgent" || isClaudeEffort(level.value)),
   );
 }
 
 /** The level explicitly stored on the selection, if the user has ever picked one. */
-function explicitAdvisorEffort(selection: AdvisorModelSelection): string | undefined {
+export function advisorExplicitEffort(selection: AdvisorModelSelection): string | undefined {
   return selection.provider === "codex"
     ? selection.options?.reasoningEffort
     : selection.options?.effort;
 }
 
 /** The stored level, falling back to whatever the model marks as its default. */
-export function advisorEffortValue(selection: AdvisorModelSelection): string {
-  const explicit = explicitAdvisorEffort(selection);
+export function advisorEffortValue(
+  selection: AdvisorModelSelection,
+  runtimeModel?: ProviderModelDescriptor,
+): string {
+  const explicit = advisorExplicitEffort(selection);
   if (explicit !== undefined) {
     return explicit;
   }
-  return advisorEffortOptions(selection).find((level) => level.isDefault)?.value ?? "";
+  return (
+    advisorEffortOptions(selection, runtimeModel).find((level) => level.isDefault)?.value ?? ""
+  );
 }
 
 function isClaudeEffort(value: string): value is ClaudeCodeEffort {
@@ -97,8 +159,9 @@ function isClaudeEffort(value: string): value is ClaudeCodeEffort {
 export function withAdvisorEffort(
   selection: AdvisorModelSelection,
   effort: string,
+  runtimeModel?: ProviderModelDescriptor,
 ): AdvisorModelSelection {
-  if (!advisorEffortOptions(selection).some((level) => level.value === effort)) {
+  if (!advisorEffortOptions(selection, runtimeModel).some((level) => level.value === effort)) {
     return selection;
   }
   if (selection.provider === "codex") {
@@ -107,6 +170,19 @@ export function withAdvisorEffort(
   return isClaudeEffort(effort)
     ? { ...selection, options: { ...selection.options, effort } }
     : selection;
+}
+
+/** Unpin only effort; account routing and unrelated provider options stay intact. */
+export function withAdvisorDefaultEffort(selection: AdvisorModelSelection): AdvisorModelSelection {
+  if (advisorExplicitEffort(selection) === undefined) return selection;
+  if (selection.provider === "codex") {
+    const { reasoningEffort: _effort, ...options } = selection.options ?? {};
+    const { options: _options, ...base } = selection;
+    return Object.keys(options).length > 0 ? { ...base, options } : base;
+  }
+  const { effort: _effort, ...options } = selection.options ?? {};
+  const { options: _options, ...base } = selection;
+  return Object.keys(options).length > 0 ? { ...base, options } : base;
 }
 
 /**
@@ -119,6 +195,8 @@ export function withAdvisorEffort(
 export function parseAdvisorModelValue(
   value: string,
   current?: AdvisorModelSelection,
+  options: ReadonlyArray<AdvisorModelOption> = ADVISOR_MODEL_OPTIONS,
+  runtimeModel?: ProviderModelDescriptor,
 ): AdvisorModelSelection | null {
   const separatorIndex = value.indexOf(":");
   if (separatorIndex <= 0) {
@@ -126,13 +204,15 @@ export function parseAdvisorModelValue(
   }
   const provider = value.slice(0, separatorIndex);
   const model = value.slice(separatorIndex + 1);
-  const match = ADVISOR_MODEL_OPTIONS.find(
-    (option) => option.provider === provider && option.slug === model,
-  );
+  const match = options.find((option) => option.provider === provider && option.slug === model);
   if (match === undefined) {
     return null;
   }
-  const next = { provider: match.provider, model: match.slug } as AdvisorModelSelection;
-  const carried = current === undefined ? undefined : explicitAdvisorEffort(current);
-  return carried === undefined ? next : withAdvisorEffort(next, carried);
+  if (current?.provider === match.provider && current.model === match.slug) return current;
+  const next: AdvisorModelSelection =
+    current?.provider === match.provider
+      ? withAdvisorDefaultEffort({ ...current, model: match.slug })
+      : { provider: match.provider, model: match.slug };
+  const carried = current === undefined ? undefined : advisorExplicitEffort(current);
+  return carried === undefined ? next : withAdvisorEffort(next, carried, runtimeModel);
 }

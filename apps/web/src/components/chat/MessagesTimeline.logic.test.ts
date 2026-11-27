@@ -316,6 +316,26 @@ describe("computeStableMessagesTimelineRows", () => {
     result: [],
   });
 
+  it("refreshes an advisor card when only its profile identity changes", () => {
+    const row: Extract<MessagesTimelineRow, { kind: "advisor" }> = {
+      kind: "advisor",
+      id: "advisor-note",
+      createdAt: "2026-11-27T00:00:00Z",
+      message: "Check this race.",
+      note: {
+        severity: "concern",
+        channel: "aside",
+        advisorId: "review-one",
+        advisorName: "Reviewer one",
+      },
+    };
+    const first = computeStableMessagesTimelineRows([row], emptyStableRows());
+    const renamed = { ...row, note: { ...row.note, advisorName: "Renamed reviewer" } };
+    expect(computeStableMessagesTimelineRows([renamed], first).result[0]).toBe(renamed);
+    const replaced = { ...row, note: { ...row.note, advisorId: "review-two" } };
+    expect(computeStableMessagesTimelineRows([replaced], first).result[0]).toBe(replaced);
+  });
+
   it.each(["failure", "settledAt", "nextLaunchedAt"] as const)(
     "refreshes a subagent card when %s arrives",
     (field) => {

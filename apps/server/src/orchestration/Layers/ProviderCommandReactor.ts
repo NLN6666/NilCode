@@ -7,6 +7,7 @@ import { AgentGatewaySessionRegistry } from "../../agentGateway/Services/AgentGa
 import { ComputerService } from "../../computer/Services/ComputerService";
 import { providerWorkspaceChanged } from "../projectRelocationPaths.ts";
 import { resolveForkSourceCutoff } from "../forkSourceCutoff.ts";
+import { appendAdvisorAsides } from "../../advisor/advisorAsides.ts";
 // FILE: ProviderCommandReactor.ts
 // Purpose: Routes orchestration intents into provider sessions and maintains replay-safe context.
 // Layer: Orchestration provider reactor
@@ -19,6 +20,7 @@ import { makeKeyedLock } from "../../provider/keyedLock.ts";
 import { reportReliabilityIssue } from "../../reliability";
 
 import {
+  type AdvisorTurnAsides,
   type ChatAttachment,
   type ClaudeCacheObservation,
   type PendingClaudeCacheReview,
@@ -34,6 +36,7 @@ import {
   type OrchestrationRegenerateThreadTitleResult,
   PROVIDER_DISPLAY_NAMES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  resolveAdvisorEnabled,
   type ProviderMentionReference,
   type ProviderInteractionMode,
   type ProviderRuntimeEvent,
@@ -94,6 +97,7 @@ import {
 import { buildStalePendingRequestFailureDetail } from "@synara/shared/threadSummary";
 import { resolveTurnResumeTarget, TURN_RESUME_MESSAGE_ID_PREFIX } from "@synara/shared/turnResume";
 import { resolveThreadWorkspaceState } from "@synara/shared/threadEnvironment";
+import { resolveServerAdvisorProfiles } from "@synara/shared/serverSettings";
 import {
   buildProjectFoldersPreamble,
   projectFoldersSessionIssue,
@@ -3712,6 +3716,7 @@ const make = Effect.gen(function* () {
     readonly launch?: boolean;
     readonly launchTargets?: ReadonlyArray<string>;
     readonly reviewTarget?: ProviderReviewTarget;
+    readonly advisorAsides?: AdvisorTurnAsides;
     readonly modelSelection?: ModelSelection;
     readonly providerOptions?: ProviderStartOptions;
     readonly enableComputerControl?: boolean;
@@ -4513,6 +4518,32 @@ const make = Effect.gen(function* () {
         const withInjections = launchInlineText
           ? `${withColorPreview}\n\n${launchInlineText}`
           : withColorPreview;
+        let withAdvice = withInjections;
+        if (
+          input.advisorAsides?.length &&
+          (selectedProvider === "codex" || selectedProvider === "claudeAgent") &&
+          !input.messageText.trimStart().startsWith("/")
+        ) {
+          const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
+          if (
+            settings &&
+            resolveAdvisorEnabled({
+              globalEnabled: settings.advisor.enabled,
+              threadOverride: thread.advisorEnabled,
+            })
+          ) {
+            const profiles = new Set(
+              resolveServerAdvisorProfiles(settings)
+                .filter((profile) => profile.enabled && profile.delivery !== "suggest")
+                .map((profile) => profile.id),
+            );
+            withAdvice = appendAdvisorAsides(
+              withInjections,
+              input.advisorAsides.filter(({ advisorId }) => profiles.has(advisorId)),
+              PROVIDER_SEND_TURN_MAX_INPUT_CHARS - providerPromptOverheadChars,
+            );
+          }
+        }
         return toNonEmptyProviderInput(
           withProviderThreadStatePrompts({
             interactionMode: input.interactionMode,
@@ -4520,7 +4551,7 @@ const make = Effect.gen(function* () {
             text: normalizeSkillMentionTextForProvider({
               provider: selectedProvider as ProviderKind,
               messageText: appendAppSnapPromptContext(
-                withInjections,
+                withAdvice,
                 input.attachments,
                 PROVIDER_SEND_TURN_MAX_INPUT_CHARS - providerPromptOverheadChars,
               ),
@@ -5811,6 +5842,9 @@ const make = Effect.gen(function* () {
           ? { turnKind: "goal-continuation" as const }
           : {}),
         dispatchOrigin: event.payload.dispatchOrigin ?? "user",
+        ...(event.payload.advisorAsides !== undefined
+          ? { advisorAsides: event.payload.advisorAsides }
+          : {}),
         ...(message.attachments !== undefined ? { attachments: resolvedAttachments } : {}),
         ...(message.skills !== undefined ? { skills: message.skills } : {}),
         ...(message.mentions !== undefined ? { mentions: message.mentions } : {}),
@@ -6685,6 +6719,9 @@ const make = Effect.gen(function* () {
           ),
           threadId,
           messageId: nextQueuedTurn.messageId,
+          ...(nextQueuedTurn.advisorAsides !== undefined
+            ? { advisorAsides: nextQueuedTurn.advisorAsides }
+            : {}),
           ...(nextQueuedTurn.modelSelection !== undefined
             ? { modelSelection: nextQueuedTurn.modelSelection }
             : {}),

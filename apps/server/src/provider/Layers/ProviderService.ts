@@ -4274,6 +4274,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               allowRecovery: options?.expectedTurnId === undefined,
             });
             if (
+              options?.expectedLifecycleGeneration !== undefined &&
+              (routed.lifecycleGeneration !== options.expectedLifecycleGeneration ||
+                lifecycle.currentGeneration(input.threadId) !== options.expectedLifecycleGeneration)
+            ) {
+              return yield* toValidationError(
+                "ProviderService.steerTurn",
+                "The original provider session is no longer active.",
+              );
+            }
+            if (
               !routed.adapter.steerTurn ||
               routed.adapter.capabilities.supportsTurnSteering !== true
             ) {

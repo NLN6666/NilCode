@@ -51,6 +51,7 @@ import {
 import { Effect } from "effect";
 
 import { computerActivationMetadata } from "../computer/computerActivation.ts";
+import { collectAdvisorAsides } from "../advisor/advisorAsides.ts";
 
 import {
   NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED,
@@ -2359,6 +2360,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           targetThread.modelSelection.provider !== gatewayCompletion.provider ||
           targetThread.modelSelection.instanceId !== gatewayCompletion.instanceId ||
           targetThread.runtimeMode !== gatewayCompletion.runtimeMode ||
+          (gatewayCompletion.interactionMode !== undefined &&
+            targetThread.interactionMode !== gatewayCompletion.interactionMode) ||
           (targetThread.latestUserMessageAt ?? null) !== gatewayCompletion.latestUserMessageAt)
       ) {
         return yield* new OrchestrationCommandInvariantError({
@@ -2582,9 +2585,20 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           updatedAt: command.createdAt,
         },
       };
+      const advisorAsides =
+        (command.dispatchOrigin ?? "user") === "user" &&
+        command.reviewTarget === undefined &&
+        questionResponse === undefined &&
+        sourceProposedPlan === undefined &&
+        interactionMode !== "plan" &&
+        dispatchMode === "queue" &&
+        (activeProvider === "codex" || activeProvider === "claudeAgent")
+          ? collectAdvisorAsides(targetThread)
+          : [];
       const turnRequestPayload = {
         threadId: command.threadId,
         messageId: command.message.messageId,
+        ...(advisorAsides.length ? { advisorAsides } : {}),
         ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
         ...(command.providerOptions !== undefined
           ? { providerOptions: command.providerOptions }
@@ -2822,6 +2836,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         payload: {
           threadId: command.threadId,
           messageId: command.messageId,
+          ...(command.advisorAsides !== undefined ? { advisorAsides: command.advisorAsides } : {}),
           ...(command.initialGoalStartedAt !== undefined
             ? { initialGoalStartedAt: command.initialGoalStartedAt }
             : {}),

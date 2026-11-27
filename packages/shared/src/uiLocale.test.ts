@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { normalizeLanguagePreference, resolveUiLocale } from "./uiLocale";
+import { uiLocalizationResources } from "./uiLocalizationResources";
 
 describe("interface locale resolution", () => {
   it("preserves Chinese on Stable alongside supported System order and explicit languages", () => {
@@ -43,4 +44,31 @@ describe("interface locale resolution", () => {
     for (const value of [undefined, null, "zh", "zh-Hans", "zh-TW", "es-MX", "fr", 0, {}])
       expect(normalizeLanguagePreference(value)).toBe("system");
   });
+});
+
+describe("advisor management translations", () => {
+  const english = uiLocalizationResources.en.settings;
+  const advisorKeys = Object.keys(english)
+    .filter((key) => key.startsWith("advisor_"))
+    .toSorted();
+
+  it.each(["es", "zh-CN"] as const)(
+    "ships every advisor message and interpolation in %s",
+    (locale) => {
+      const localized: Readonly<Record<string, string>> = uiLocalizationResources[locale].settings;
+      const source: Readonly<Record<string, string>> = english;
+      expect(
+        Object.keys(localized)
+          .filter((key) => key.startsWith("advisor_"))
+          .toSorted(),
+      ).toEqual(advisorKeys);
+      for (const key of advisorKeys) {
+        expect(localized[key]?.trim(), key).toBeTruthy();
+        expect(localized[key]?.match(/\{\{[^}]+\}\}/gu) ?? [], key).toEqual(
+          source[key]?.match(/\{\{[^}]+\}\}/gu) ?? [],
+        );
+      }
+      expect(localized.advisor_add).toBe(locale === "es" ? "Añadir asesor" : "添加监察");
+    },
+  );
 });

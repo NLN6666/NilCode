@@ -1,18 +1,68 @@
 import {
+  DEFAULT_ADVISOR_PROFILE,
   DEFAULT_SERVER_SETTINGS,
   ProviderSessionStartInput,
   ServerSettings,
   ServerSettingsPatch,
+  resolveAdvisorProfiles,
 } from "@synara/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   applyServerSettingsPatch,
   providerStartOptionsFromServerSettings,
+  resolveServerAdvisorProfiles,
   settingsChangedBeyondNewThreadDefaults,
 } from "./serverSettings";
 
 const decodeProviderSessionStartInput = Schema.decodeUnknownSync(ProviderSessionStartInput);
+
+it("edits one Advisor without replacing the catalog and never restores a deleted legacy advisor", () => {
+  const legacy = {
+    ...DEFAULT_SERVER_SETTINGS,
+    advisor: {
+      enabled: true,
+      modelSelection: { provider: "claudeAgent", model: "claude-sonnet-5" } as const,
+    },
+  };
+  const added = applyServerSettingsPatch(legacy, {
+    advisor: { upsertProfile: { ...DEFAULT_ADVISOR_PROFILE, id: "second", name: "Tests" } },
+  });
+  expect(
+    resolveAdvisorProfiles(added.advisor).map((profile) => profile.modelSelection.provider),
+  ).toEqual(["claudeAgent", "codex"]);
+  const edited = applyServerSettingsPatch(added, {
+    advisor: { upsertProfile: { ...DEFAULT_ADVISOR_PROFILE, id: "second", name: "Regressions" } },
+  });
+  const firstRemoved = applyServerSettingsPatch(edited, {
+    advisor: { removeProfileId: "default" },
+  });
+  expect(resolveAdvisorProfiles(firstRemoved.advisor).map(({ name }) => name)).toEqual([
+    "Regressions",
+  ]);
+  const emptied = applyServerSettingsPatch(firstRemoved, {
+    advisor: { removeProfileId: "second" },
+  });
+  expect(resolveAdvisorProfiles(Schema.decodeUnknownSync(ServerSettings)(emptied).advisor)).toEqual(
+    [],
+  );
+});
+
+it("retains the selected legacy Codex account when promoting the catalog", () => {
+  const legacy = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providers: {
+      ...DEFAULT_SERVER_SETTINGS.providers,
+      codex: { ...DEFAULT_SERVER_SETTINGS.providers.codex, selectedAccountId: "work" },
+    },
+  };
+  const before = resolveServerAdvisorProfiles(legacy)[0]?.modelSelection.instanceId;
+  expect(before).toBe("codex_work");
+  const saved = applyServerSettingsPatch(legacy, {
+    advisor: { upsertProfile: { ...DEFAULT_ADVISOR_PROFILE, id: "new", name: "New" } },
+  });
+  expect(saved.advisor.profiles?.[0]?.modelSelection.instanceId).toBe(before);
+});
 
 describe("providerStartOptionsFromServerSettings", () => {
   it("omits blank launch settings from provider session input", () => {

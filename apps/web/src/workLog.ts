@@ -263,6 +263,8 @@ export interface WorkLogEntry {
 export interface WorkLogAdvisorNote {
   readonly severity: AdvisorSeverity;
   readonly channel: AdvisorDeliveryChannel;
+  readonly advisorId?: string;
+  readonly advisorName?: string;
 }
 
 export interface WorkLogAdvisorObservation {
@@ -1752,7 +1754,14 @@ function extractWorkLogAdvisorNote(
   if (!severity || !channel) {
     return null;
   }
-  return { severity, channel };
+  const advisorId = asTrimmedString(payload.advisorId);
+  const advisorName = asTrimmedString(payload.advisorName);
+  return {
+    severity,
+    channel,
+    ...(advisorId ? { advisorId } : {}),
+    ...(advisorName ? { advisorName } : {}),
+  };
 }
 
 /**

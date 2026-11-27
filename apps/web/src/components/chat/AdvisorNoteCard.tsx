@@ -47,10 +47,15 @@ export function AdvisorNoteCard({
         className={cn("w-0.5 shrink-0 rounded-full", RAIL_CLASS_BY_SEVERITY[note.severity])}
       />
       <div className="min-w-0 flex-1 py-0.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tracking-[0.01em]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-xs tracking-[0.01em]">
           <span className="inline-flex items-center gap-1.5 text-muted-foreground/80">
             <EyeIcon className="size-3 shrink-0" />
             <span className="font-medium uppercase">{t("chat:advisorNoteCard_label")}</span>
+            {note.advisorName ? (
+              <span className="max-w-48 truncate font-medium" title={note.advisorName}>
+                {note.advisorName}
+              </span>
+            ) : null}
           </span>
           <span className={cn("font-medium", SEVERITY_TEXT_CLASS[note.severity])}>
             {note.severity === "nit"

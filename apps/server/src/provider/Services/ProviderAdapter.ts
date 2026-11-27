@@ -78,6 +78,9 @@ export interface ProviderSteerSubagentPayload {
 export interface ProviderTurnDispatchOptions {
   readonly claudeCompactionCancellation?: Deferred.Deferred<void>;
   readonly expectedTurnId?: TurnId;
+  readonly expectedLifecycleGeneration?: string;
+  /** Recheck local cancellation at the adapter's last synchronous send boundary. */
+  readonly canSteer?: () => boolean;
   readonly onSteerDeliveryFailure?: (detail: string) => Effect.Effect<void>;
 }
 

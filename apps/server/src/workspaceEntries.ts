@@ -898,6 +898,15 @@ export async function browseWorkspaceEntries(
   };
 }
 
+/** Indexed files only, with the workspace index's existing ignore and size limits. */
+export async function listIndexedWorkspaceFiles(cwd: string) {
+  const index = await getWorkspaceIndex(cwd);
+  return {
+    paths: index.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+    truncated: index.truncated,
+  };
+}
+
 export async function searchWorkspaceEntries(
   input: ProjectSearchEntriesInput,
 ): Promise<ProjectSearchEntriesResult> {

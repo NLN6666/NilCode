@@ -1,5 +1,10 @@
 import { Schema } from "effect";
-import { AdvisorModelSelection, AdvisorServerSettings } from "./advisor";
+import {
+  AdvisorModelSelection,
+  AdvisorProfile,
+  AdvisorProfileId,
+  AdvisorServerSettings,
+} from "./advisor";
 import { IsoDateTime, NonNegativeInt, TrimmedString } from "./baseSchemas";
 import { DEFAULT_GIT_TEXT_GENERATION_MODEL } from "./model";
 import { ModelSelection, ProviderKind, RuntimeMode, ThreadEnvironmentMode } from "./orchestration";
@@ -378,6 +383,8 @@ export const ServerSettingsPatch = Schema.Struct({
       // matched pair, and a partial patch could pair a Codex provider with a
       // Claude model.
       modelSelection: Schema.optionalKey(AdvisorModelSelection),
+      upsertProfile: Schema.optionalKey(AdvisorProfile),
+      removeProfileId: Schema.optionalKey(AdvisorProfileId),
     }),
   ),
   newThreadDefaults: Schema.optionalKey(

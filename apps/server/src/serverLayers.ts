@@ -221,6 +221,7 @@ export function makeServerRuntimeServicesLayer(
       AdvisorSessionLive.pipe(
         Layer.provideMerge(AdvisorInferenceLive),
         Layer.provideMerge(runtimeServicesLayer),
+        Layer.provide(GitCoreLive),
       ),
     ),
     Layer.provideMerge(OrchestrationLayerLive),

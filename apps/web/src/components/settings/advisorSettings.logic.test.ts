@@ -1,12 +1,16 @@
-import { MODEL_OPTIONS_BY_PROVIDER } from "@synara/contracts";
+import { MODEL_OPTIONS_BY_PROVIDER, type ProviderModelDescriptor } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   ADVISOR_MODEL_OPTIONS,
   advisorEffortOptions,
   advisorEffortValue,
+  advisorExplicitEffort,
+  advisorModelChoices,
   advisorModelValue,
+  advisorSelectionForAccount,
   parseAdvisorModelValue,
+  withAdvisorDefaultEffort,
   withAdvisorEffort,
 } from "./advisorSettings.logic";
 
@@ -107,6 +111,152 @@ describe("parseAdvisorModelValue", () => {
       parseAdvisorModelValue("codex:gpt-5.5", { provider: "codex", model: "gpt-5.4" }),
     ).toEqual({ provider: "codex", model: "gpt-5.5" });
   });
+
+  it("preserves the exact model, account, and options when the selected model is unchanged", () => {
+    const selection = {
+      provider: "codex",
+      instanceId: "codex_work",
+      model: "gpt-5.5",
+      options: { reasoningEffort: "xhigh", fastMode: true },
+    } as const;
+    expect(parseAdvisorModelValue(advisorModelValue(selection), selection)).toBe(selection);
+  });
+
+  it("keeps the chosen account and unrelated options on a deliberate model change", () => {
+    expect(
+      parseAdvisorModelValue("codex:gpt-5.5", {
+        provider: "codex",
+        instanceId: "codex_work",
+        model: "gpt-5.4",
+        options: { reasoningEffort: "high", fastMode: true },
+      }),
+    ).toEqual({
+      provider: "codex",
+      instanceId: "codex_work",
+      model: "gpt-5.5",
+      options: { reasoningEffort: "high", fastMode: true },
+    });
+  });
+
+  it("never carries an account id into another provider", () => {
+    expect(
+      parseAdvisorModelValue(`claudeAgent:${CLAUDE_SLUG}`, {
+        provider: "codex",
+        instanceId: "codex_work",
+        model: "gpt-5.5",
+      }),
+    ).toEqual({ provider: "claudeAgent", model: CLAUDE_SLUG });
+  });
+
+  it("accepts only the supplied account catalog, including custom slugs with colons", () => {
+    const choices = [{ provider: "codex", slug: "private:model", name: "Work model" }] as const;
+    expect(parseAdvisorModelValue("codex:private:model", undefined, choices)).toEqual({
+      provider: "codex",
+      model: "private:model",
+    });
+    expect(parseAdvisorModelValue("codex:gpt-5.5", undefined, choices)).toBeNull();
+    expect(parseAdvisorModelValue(`claudeAgent:${CLAUDE_SLUG}`, undefined, choices)).toBeNull();
+  });
+});
+
+describe("advisorModelChoices", () => {
+  it("retains a saved custom model without borrowing a catalog from another account", () => {
+    const selection = { provider: "codex", model: "work-only-model" } as const;
+    expect(advisorModelChoices(selection, [])).toEqual([
+      { provider: "codex", slug: "work-only-model", name: "work-only-model" },
+    ]);
+    expect(
+      advisorModelChoices(selection, [{ slug: "account-model", name: "Account model" }]),
+    ).toEqual([
+      { provider: "codex", slug: "account-model", name: "Account model" },
+      { provider: "codex", slug: "work-only-model", name: "work-only-model" },
+    ]);
+  });
+
+  it("does not inject an empty model while a newly selected account needs a choice", () => {
+    expect(advisorModelChoices({ provider: "codex", model: "" }, [])).toEqual([]);
+  });
+});
+
+describe("advisorSelectionForAccount", () => {
+  const current = {
+    provider: "codex",
+    instanceId: "codex_work",
+    model: "work-only-model",
+    options: { reasoningEffort: "high", fastMode: true },
+  } as const;
+
+  it("does not carry an account-private model or its effort into another account", () => {
+    expect(
+      advisorSelectionForAccount({
+        current,
+        provider: "codex",
+        instanceId: "codex",
+        models: [{ slug: "gpt-5.5" }],
+        runtimeModels: undefined,
+        remembered: undefined,
+      }),
+    ).toEqual({ provider: "codex", instanceId: "codex", model: "gpt-5.5" });
+  });
+
+  it("restores only a selection remembered for that exact account", () => {
+    expect(
+      advisorSelectionForAccount({
+        current: { provider: "codex", instanceId: "codex", model: "gpt-5.5" },
+        provider: "codex",
+        instanceId: "codex_work",
+        models: [],
+        runtimeModels: undefined,
+        remembered: current,
+      }),
+    ).toBe(current);
+    expect(
+      advisorSelectionForAccount({
+        current,
+        provider: "codex",
+        instanceId: "codex_other",
+        models: [{ slug: "other-only-model" }],
+        runtimeModels: undefined,
+        remembered: current,
+      }),
+    ).toEqual({ provider: "codex", instanceId: "codex_other", model: "other-only-model" });
+  });
+
+  it("retains a shared model but only an effort supported by the destination account", () => {
+    const next = advisorSelectionForAccount({
+      current,
+      provider: "codex",
+      instanceId: "codex_other",
+      models: [{ slug: current.model }],
+      runtimeModels: [
+        {
+          slug: current.model,
+          name: "Other account model",
+          supportedReasoningEfforts: [{ value: "low", label: "Low" }],
+        },
+      ],
+      remembered: undefined,
+    });
+    expect(next).toEqual({
+      provider: "codex",
+      instanceId: "codex_other",
+      model: current.model,
+      options: { fastMode: true },
+    });
+  });
+
+  it("requires a model when the destination account has no catalog instead of inventing one", () => {
+    expect(
+      advisorSelectionForAccount({
+        current,
+        provider: "claudeAgent",
+        instanceId: "claude_work",
+        models: [],
+        runtimeModels: undefined,
+        remembered: undefined,
+      }),
+    ).toEqual({ provider: "claudeAgent", instanceId: "claude_work", model: "" });
+  });
 });
 
 describe("advisorEffortOptions", () => {
@@ -145,6 +295,28 @@ describe("advisorEffortOptions", () => {
 
   it("returns nothing for a model outside the catalog", () => {
     expect(advisorEffortOptions({ provider: "codex", model: "not-a-model" })).toEqual([]);
+  });
+
+  it("uses the selected account's runtime effort ladder for a custom model", () => {
+    const runtimeModel = {
+      slug: "work-only-model",
+      name: "Work model",
+      supportedReasoningEfforts: [
+        { value: "low", label: "Low" },
+        { value: "high", label: "High" },
+      ],
+      defaultReasoningEffort: "high",
+    } as ProviderModelDescriptor;
+    const selection = { provider: "codex", model: "work-only-model" } as const;
+    expect(advisorEffortOptions(selection, runtimeModel).map((effort) => effort.value)).toEqual([
+      "low",
+      "high",
+    ]);
+    expect(advisorEffortValue(selection, runtimeModel)).toBe("high");
+    expect(withAdvisorEffort(selection, "low", runtimeModel)).toEqual({
+      ...selection,
+      options: { reasoningEffort: "low" },
+    });
   });
 });
 
@@ -209,5 +381,32 @@ describe("withAdvisorEffort", () => {
 
     expect(withAdvisorEffort(selection, "ultracode")).toBe(selection);
     expect(withAdvisorEffort(selection, "max")).toBe(selection);
+  });
+});
+
+describe("withAdvisorDefaultEffort", () => {
+  it("unpins effort without changing account, model, or unrelated options", () => {
+    const selection = {
+      provider: "codex",
+      instanceId: "codex_work",
+      model: "gpt-5.5",
+      options: { reasoningEffort: "xhigh", fastMode: true },
+    } as const;
+    const next = withAdvisorDefaultEffort(selection);
+    expect(next).toEqual({
+      provider: "codex",
+      instanceId: "codex_work",
+      model: "gpt-5.5",
+      options: { fastMode: true },
+    });
+    expect(advisorExplicitEffort(next)).toBeUndefined();
+  });
+
+  it("removes an empty Claude options object and leaves an unpinned selection alone", () => {
+    const selection = { provider: "claudeAgent", model: CLAUDE_SLUG } as const;
+    expect(withAdvisorDefaultEffort({ ...selection, options: { effort: "max" } })).toEqual(
+      selection,
+    );
+    expect(withAdvisorDefaultEffort(selection)).toBe(selection);
   });
 });

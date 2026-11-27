@@ -1,6 +1,7 @@
 import {
   DEFAULT_CODEX_ACCOUNT_ID,
   DEFAULT_MODEL_BY_PROVIDER,
+  resolveAdvisorProfiles,
   type ModelSelection,
   type ProviderStartOptions,
   type ProviderKind,
@@ -9,7 +10,30 @@ import {
 } from "@synara/contracts";
 import * as Equal from "effect/Equal";
 import { deepMerge, type DeepPartial } from "./Struct";
-import { defaultInstanceIdForProvider, deriveProviderInstances } from "./providerInstances";
+import {
+  codexAccountInstanceId,
+  defaultInstanceIdForProvider,
+  deriveProviderInstances,
+} from "./providerInstances";
+
+export function resolveServerAdvisorProfiles(
+  settings: Pick<ServerSettings, "advisor" | "providers">,
+) {
+  const profiles = resolveAdvisorProfiles(settings.advisor);
+  if (settings.advisor.profiles !== undefined) return profiles;
+  const legacy = profiles[0]!;
+  const selection = legacy.modelSelection;
+  const accountId = settings.providers.codex.selectedAccountId;
+  if (
+    selection.provider !== "codex" ||
+    selection.instanceId !== undefined ||
+    accountId === DEFAULT_CODEX_ACCOUNT_ID
+  )
+    return profiles;
+  return [
+    { ...legacy, modelSelection: { ...selection, instanceId: codexAccountInstanceId(accountId) } },
+  ];
+}
 
 function defaultModelForProvider(provider: ProviderKind): string | undefined {
   // OMP resolves its model through role config, so a provider switch keeps the
@@ -33,10 +57,27 @@ export function applyServerSettingsPatch(
 ): ServerSettings {
   const selectionPatch = patch.textGenerationModelSelection;
   const merged = deepMerge(current, patch as DeepPartial<ServerSettings>);
+  const advisorPatch = patch.advisor;
+  let advisor = current.advisor;
+  if (advisorPatch) {
+    const { upsertProfile, removeProfileId, ...fields } = advisorPatch;
+    advisor = { ...advisor, ...fields };
+    if (upsertProfile || removeProfileId !== undefined) {
+      const profiles = resolveServerAdvisorProfiles({ ...current, advisor }).filter(
+        ({ id }) => id !== removeProfileId,
+      );
+      const index = profiles.findIndex(({ id }) => id === upsertProfile?.id);
+      if (upsertProfile) {
+        if (index < 0) profiles.push(upsertProfile);
+        else profiles[index] = upsertProfile;
+      }
+      advisor = { ...advisor, profiles };
+    }
+  }
   const withInstances: ServerSettings =
     patch.providerInstances !== undefined
-      ? { ...merged, providerInstances: patch.providerInstances }
-      : merged;
+      ? { ...merged, advisor, providerInstances: patch.providerInstances }
+      : { ...merged, advisor };
   const newThreadSelections = patch.newThreadDefaults?.modelSelectionByProvider;
   // A deep merge would keep options the client just cleared (fast mode off, an
   // effort reset), so each patched provider's selection replaces the stored one.

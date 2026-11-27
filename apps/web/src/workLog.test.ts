@@ -7465,7 +7465,12 @@ describe("deriveWorkLogEntries Codex find regression", () => {
 });
 
 describe("advisor notes in the transcript", () => {
-  const advisorActivity = (payload: { severity: string; channel?: string }) =>
+  const advisorActivity = (payload: {
+    severity: string;
+    channel?: string;
+    advisorId?: string;
+    advisorName?: string;
+  }) =>
     makeActivity({
       id: "advisor:thread-1:1:advice",
       createdAt: "2026-02-23T00:00:02.000Z",
@@ -7482,6 +7487,26 @@ describe("advisor notes in the transcript", () => {
     );
 
     expect(entries[0]?.advisorNote).toEqual({ severity: "concern", channel: "steer" });
+  });
+
+  it("carries an optional profile identity without changing legacy advisor notes", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        advisorActivity({
+          severity: "concern",
+          channel: "steer",
+          advisorId: "review-security",
+          advisorName: "Security reviewer",
+        }),
+      ],
+      undefined,
+    );
+    expect(entries[0]?.advisorNote).toEqual({
+      severity: "concern",
+      channel: "steer",
+      advisorId: "review-security",
+      advisorName: "Security reviewer",
+    });
   });
 
   // A card with missing badges is worse than an ordinary row, so a payload that

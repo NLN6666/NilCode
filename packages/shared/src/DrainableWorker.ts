@@ -1,5 +1,5 @@
 /**
- * DrainableWorker - Bounded single-consumer work admission with staged shutdown.
+ * DrainableWorker - Bounded work admission with staged shutdown.
  *
  * The capacity covers both the item currently being processed and queued items.
  * `enqueue` applies backpressure, while `tryEnqueue` rejects overload immediately.
@@ -24,6 +24,8 @@ export class DrainableWorkerAdmissionError extends Data.TaggedError(
 export interface DrainableWorkerOptions {
   /** Maximum number of active plus queued items. */
   readonly capacity?: number;
+  /** Defaults to one consumer, retaining FIFO completion for ordered work. */
+  readonly concurrency?: number;
 }
 
 export interface DrainableWorkerStatus {
@@ -164,24 +166,25 @@ export const makeDrainableWorker = <A, E, R>(
         Effect.flatMap((accepted) => (accepted ? Effect.void : finishOne)),
       );
 
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Queue.take(queue).pipe(
-          Effect.flatMap((item) =>
-            process(item).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause)
-                  : Effect.logError("drainable worker item failed", {
-                      cause: Cause.pretty(cause),
-                    }),
-              ),
-              Effect.ensuring(finishOne),
+    const consume = Effect.forever(
+      Queue.take(queue).pipe(
+        Effect.flatMap((item) =>
+          process(item).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.failCause(cause)
+                : Effect.logError("drainable worker item failed", {
+                    cause: Cause.pretty(cause),
+                  }),
             ),
+            Effect.ensuring(finishOne),
           ),
         ),
       ),
     );
+    for (let index = 0; index < (options?.concurrency ?? 1); index += 1) {
+      yield* Effect.forkScoped(consume);
+    }
 
     const enqueue: DrainableWorker<A>["enqueue"] = (item) =>
       Effect.uninterruptibleMask((restore) =>

@@ -1821,10 +1821,19 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     };
   }
 
-  async steerTurn(input: CodexAppServerSendTurnInput): Promise<ProviderTurnStartResult> {
+  async steerTurn(
+    input: CodexAppServerSendTurnInput,
+    expectedTurnId?: TurnId,
+  ): Promise<ProviderTurnStartResult> {
     const context = this.requireSession(input.threadId);
 
     const activeTurnId = context.session.activeTurnId;
+    if (
+      expectedTurnId !== undefined &&
+      (context.session.status !== "running" || activeTurnId !== expectedTurnId)
+    ) {
+      throw new Error("The original Codex turn is no longer active.");
+    }
     if (context.session.status !== "running" || activeTurnId === undefined) {
       return this.sendTurn(input);
     }
@@ -1853,13 +1862,20 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     }
     const turnId = TurnId.makeUnsafe(turnIdRaw);
 
-    this.updateSession(context, {
-      status: "running",
-      activeTurnId: turnId,
-      ...(context.session.resumeCursor !== undefined
-        ? { resumeCursor: context.session.resumeCursor }
-        : {}),
-    });
+    if (
+      expectedTurnId === undefined ||
+      (context.session.status === "running" &&
+        context.session.activeTurnId === expectedTurnId &&
+        turnId === expectedTurnId)
+    ) {
+      this.updateSession(context, {
+        status: "running",
+        activeTurnId: turnId,
+        ...(context.session.resumeCursor !== undefined
+          ? { resumeCursor: context.session.resumeCursor }
+          : {}),
+      });
+    }
 
     return {
       threadId: context.session.threadId,

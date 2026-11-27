@@ -1903,6 +1903,7 @@ export const ThreadTurnStartCommand = Schema.Struct({
       provider: ProviderKind,
       instanceId: Schema.optional(ProviderInstanceId),
       runtimeMode: RuntimeMode,
+      interactionMode: Schema.optional(ProviderInteractionMode),
       latestUserMessageAt: Schema.NullOr(IsoDateTime),
     }),
   ),
@@ -2032,11 +2033,20 @@ const ThreadTaskBackgroundCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+const AdvisorTurnAsides = Schema.Array(
+  Schema.Struct({
+    advisorId: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  }),
+).check(Schema.isMaxLength(8));
+export type AdvisorTurnAsides = typeof AdvisorTurnAsides.Type;
+
 const ThreadDispatchQueuedTurnCommand = Schema.Struct({
   type: Schema.Literal("thread.turn.dispatch-queued"),
   commandId: CommandId,
   threadId: ThreadId,
   messageId: MessageId,
+  advisorAsides: Schema.optional(AdvisorTurnAsides),
   initialGoalStartedAt: Schema.optional(IsoDateTime),
   modelSelection: Schema.optional(ModelSelection),
   providerOptions: Schema.optional(ProviderStartOptions),
@@ -2805,6 +2815,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
   usageLimitRecovery: Schema.optional(UsageLimitRecovery),
   threadId: ThreadId,
   messageId: MessageId,
+  advisorAsides: Schema.optional(AdvisorTurnAsides),
   // Server-owned pursuit identity for the visible first goal turn, retained by queue replay.
   initialGoalStartedAt: Schema.optional(IsoDateTime),
   modelSelection: Schema.optional(ModelSelection),

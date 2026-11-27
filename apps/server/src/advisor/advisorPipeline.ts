@@ -116,6 +116,7 @@ export function ingestAdvisorMessage(input: {
 export function ingestAdvisorActivity(input: {
   readonly state: AdvisorPipelineState;
   readonly activity: AdvisorDigestInput;
+  readonly triggerInterim?: boolean;
 }): {
   readonly state: AdvisorPipelineState;
   readonly evaluation: AdvisorEvaluationRequest | null;
@@ -131,7 +132,9 @@ export function ingestAdvisorActivity(input: {
   const completedTurns = isBoundary ? state.completedTurns + 1 : state.completedTurns;
 
   const workInProgress = !isBoundary;
-  const shouldEvaluate = isBoundary || delta.lines.length >= ADVISOR_INTERIM_EVALUATION_LINES;
+  const shouldEvaluate =
+    isBoundary ||
+    (input.triggerInterim !== false && delta.lines.length >= ADVISOR_INTERIM_EVALUATION_LINES);
   if (!shouldEvaluate) {
     return { state: { ...state, delta, completedTurns }, evaluation: null };
   }

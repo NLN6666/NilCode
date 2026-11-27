@@ -2446,12 +2446,15 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
         );
       });
 
-    const steerTurn: CodexAdapterShape["steerTurn"] = (input) =>
+    const steerTurn: CodexAdapterShape["steerTurn"] = (input, options) =>
       Effect.gen(function* () {
         const managerInput = yield* prepareCodexManagerTurnInput(input, "turn/steer");
 
         return yield* Effect.tryPromise({
-          try: () => manager.steerTurn(managerInput),
+          try: () =>
+            options?.canSteer?.() === false
+              ? Promise.reject(new Error("The original Codex steer was cancelled."))
+              : manager.steerTurn(managerInput, options?.expectedTurnId),
           catch: (cause) => toRequestError(input.threadId, "turn/steer", cause),
         }).pipe(
           Effect.tap((result) => Effect.sync(() => armTurnWatchdog(input.threadId, result.turnId))),

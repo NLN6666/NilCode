@@ -1,36 +1,51 @@
-import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
-import type { AdvisorVerdict, OrchestrationCommand, OrchestrationEvent } from "@synara/contracts";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import {
+  DEFAULT_ADVISOR_PROFILE,
+  DEFAULT_SERVER_SETTINGS,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
+import type {
+  AdvisorProfile,
+  AdvisorVerdict,
+  OrchestrationCommand,
+  OrchestrationEvent,
+} from "@synara/contracts";
+import { Deferred, Effect, Layer, Option, Queue, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  ProviderService,
+  type ProviderServiceShape,
+} from "../../provider/Services/ProviderService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ADVISOR_ACTIVITY_KIND, ADVISOR_OBSERVATION_KIND } from "../advisorEventDigest.ts";
 import { AdvisorSession } from "../Services/AdvisorSession.ts";
 import { AdvisorReactor } from "../Services/AdvisorReactor.ts";
 import { AdvisorReactorLive, formatAdvisorDelivery } from "./AdvisorReactor.ts";
 
-const THREAD_ID = "thread-1";
+const THREAD_ID = ThreadId.makeUnsafe("thread-1");
+const TURN_ID = TurnId.makeUnsafe("turn-1");
 
-function activityEvent(kind: string, summary: string): OrchestrationEvent {
+function activityEvent(kind: string, summary: string, threadId = THREAD_ID): OrchestrationEvent {
   return {
     type: "thread.activity-appended",
     sequence: 1,
-    eventId: "event-1",
+    eventId: `${threadId}:${kind}:${summary}`,
     aggregateKind: "thread",
-    aggregateId: THREAD_ID,
+    aggregateId: threadId,
     occurredAt: "2026-01-01T00:00:00Z",
     commandId: null,
     payload: {
-      threadId: THREAD_ID,
+      threadId,
       activity: {
         id: "activity-1",
         tone: "info",
         kind,
         summary,
         payload: {},
-        turnId: null,
+        turnId: TURN_ID,
         createdAt: "2026-01-01T00:00:00Z",
       },
     },
@@ -70,11 +85,14 @@ interface Evaluation {
   readonly delta: string;
   readonly request: string | null;
   readonly workInProgress: boolean;
+  readonly threadId: ThreadId;
+  readonly provider: "codex" | "claudeAgent";
 }
 
 interface Recorder {
   readonly commands: ReadonlyArray<OrchestrationCommand>;
   readonly evaluations: ReadonlyArray<Evaluation>;
+  readonly steers: Array<Parameters<ProviderServiceShape["steerTurn"]>[1]>;
 }
 
 async function withReactor<A>(
@@ -82,7 +100,10 @@ async function withReactor<A>(
     readonly verdicts: ReadonlyArray<AdvisorVerdict | null>;
     readonly advisorEnabled?: boolean;
     readonly threadOverride?: boolean | null;
-    readonly threadProvider?: "codex" | "omp";
+    readonly threadProvider?: "codex" | "claudeAgent" | "omp";
+    readonly profiles?: readonly AdvisorProfile[];
+    readonly running?: boolean;
+    readonly evaluate?: (evaluation: Evaluation) => Effect.Effect<AdvisorVerdict | null>;
   },
   body: (input: {
     readonly emit: (event: OrchestrationEvent) => Effect.Effect<void>;
@@ -92,6 +113,7 @@ async function withReactor<A>(
 ): Promise<A> {
   const commands: Array<OrchestrationCommand> = [];
   const evaluations: Array<Evaluation> = [];
+  const steers: Recorder["steers"] = [];
   let verdictIndex = 0;
 
   return Effect.runPromise(
@@ -110,10 +132,10 @@ async function withReactor<A>(
         } as unknown as import("../../orchestration/Services/OrchestrationEngine.ts").OrchestrationEngineShape;
 
         const snapshotQuery = {
-          getThreadDetailById: () =>
+          getThreadShellById: (threadId: ThreadId) =>
             Effect.succeed(
               Option.some({
-                id: THREAD_ID,
+                id: threadId,
                 modelSelection: {
                   provider: options.threadProvider ?? "codex",
                   model: "fixture/model",
@@ -123,6 +145,8 @@ async function withReactor<A>(
                 workingDirectory: "/repo",
                 advisorEnabled: options.threadOverride ?? null,
                 worktreePath: null,
+                latestTurn: { turnId: TURN_ID, state: options.running ? "running" : "completed" },
+                session: options.running ? { activeTurnId: TURN_ID } : null,
               }),
             ),
         } as unknown as import("../../orchestration/Services/ProjectionSnapshotQuery.ts").ProjectionSnapshotQueryShape;
@@ -133,28 +157,56 @@ async function withReactor<A>(
             advisor: {
               enabled: options.advisorEnabled ?? true,
               modelSelection: { provider: "codex", model: "gpt-5.1-codex" },
+              ...(options.profiles !== undefined ? { profiles: options.profiles } : {}),
             },
           }),
+          streamChanges: Stream.empty,
         } as unknown as import("../../serverSettings.ts").ServerSettingsShape;
 
         const advisorSession = {
-          start: () => Effect.void,
-          forget: () => Effect.void,
           evaluate: (input: {
+            readonly mainThreadId: ThreadId;
+            readonly modelSelection: { readonly provider: "codex" | "claudeAgent" };
             readonly delta: string;
             readonly request?: string | null;
             readonly workInProgress: boolean;
           }) => {
-            evaluations.push({
+            const evaluation = {
               delta: input.delta,
               request: input.request ?? null,
               workInProgress: input.workInProgress,
-            });
+              threadId: input.mainThreadId,
+              provider: input.modelSelection.provider,
+            };
+            evaluations.push(evaluation);
+            if (options.evaluate) return options.evaluate(evaluation);
             const verdict = options.verdicts[verdictIndex] ?? null;
             verdictIndex += 1;
             return Effect.succeed(verdict);
           },
         } as unknown as import("../Services/AdvisorSession.ts").AdvisorSessionShape;
+        const providers: Pick<ProviderServiceShape, "getRuntimeSessionStopTarget" | "steerTurn"> = {
+          getRuntimeSessionStopTarget: ({ threadId }) =>
+            Effect.succeed({
+              session: options.running
+                ? {
+                    threadId,
+                    activeTurnId: TURN_ID,
+                    provider: options.threadProvider ?? "codex",
+                    status: "running",
+                    runtimeMode: "full-access",
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                  }
+                : null,
+              lifecycleGeneration: "runtime-1",
+            }),
+          steerTurn: (input, dispatchOptions) =>
+            Effect.sync(() => {
+              steers.push(dispatchOptions);
+              return { threadId: input.threadId, turnId: TURN_ID };
+            }),
+        };
 
         return yield* Effect.gen(function* () {
           const reactor = yield* AdvisorReactor;
@@ -172,7 +224,7 @@ async function withReactor<A>(
           });
           return yield* body({
             emit: (event) => Queue.offer(events, event).pipe(Effect.asVoid),
-            recorder: { commands, evaluations },
+            recorder: { commands, evaluations, steers },
             settle,
           });
         }).pipe(
@@ -184,6 +236,7 @@ async function withReactor<A>(
                 Layer.succeed(ProjectionSnapshotQuery, snapshotQuery),
                 Layer.succeed(ServerSettingsService, settings),
                 Layer.succeed(AdvisorSession, advisorSession),
+                Layer.succeed(ProviderService, providers as ProviderServiceShape),
               ),
             ),
           ),
@@ -255,25 +308,142 @@ describe("AdvisorReactor", () => {
 
   // A settled turn plus a non-blocker is the aside path: the note waits for the
   // next turn rather than restarting a turn that already finished.
-  it("queues a nit as an aside", async () => {
+  it("parks a nit for the next human turn without starting a new one", async () => {
     const recorder = await withReactor(
       { verdicts: [{ verdict: "advise", severity: "nit", message: "simpler with map" }] },
       (input) => oneTurn(input).pipe(Effect.as(input.recorder)),
     );
 
-    const turn = recorder.commands.find((command) => command.type === "thread.turn.start");
-    expect(turn).toBeDefined();
-    expect(turn && "dispatchMode" in turn ? turn.dispatchMode : null).toBe("queue");
+    expect(recorder.commands.some((command) => command.type === "thread.turn.start")).toBe(false);
+    expect(
+      recorder.commands.find(
+        (command) =>
+          command.type === "thread.activity.append" &&
+          command.activity.kind === ADVISOR_ACTIVITY_KIND,
+      ),
+    ).toMatchObject({ activity: { payload: { channel: "aside" } } });
   });
 
-  it("interrupts the thread for a blocker", async () => {
+  it("does not turn an idle blocker into an unsolicited new turn", async () => {
     const recorder = await withReactor(
       { verdicts: [{ verdict: "advise", severity: "blocker", message: "this deletes the repo" }] },
       (input) => oneTurn(input).pipe(Effect.as(input.recorder)),
     );
 
-    const turn = recorder.commands.find((command) => command.type === "thread.turn.start");
-    expect(turn && "dispatchMode" in turn ? turn.dispatchMode : null).toBe("steer");
+    expect(recorder.commands.some((command) => command.type === "thread.turn.start")).toBe(false);
+    expect(recorder.steers).toEqual([]);
+  });
+
+  it("pins live redirection to the reviewed turn and provider session", async () => {
+    const recorder = await withReactor(
+      {
+        running: true,
+        threadProvider: "claudeAgent",
+        verdicts: [{ verdict: "advise", severity: "blocker", message: "Do not delete user files" }],
+      },
+      (input) =>
+        Effect.gen(function* () {
+          for (let index = 0; index < 50; index += 1) {
+            yield* input.emit(activityEvent("tool.completed", `Tool ${index}`));
+          }
+          yield* input.settle;
+          return input.recorder;
+        }),
+    );
+    expect(recorder.steers).toEqual([
+      expect.objectContaining({
+        expectedTurnId: TURN_ID,
+        expectedLifecycleGeneration: "runtime-1",
+      }),
+    ]);
+  });
+
+  it("keeps other reviews moving while a Codex review is waiting", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const secondFinished = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.promise(() =>
+          withReactor(
+            {
+              verdicts: [],
+              profiles: [
+                { ...DEFAULT_ADVISOR_PROFILE, id: "codex", delivery: "suggest" },
+                {
+                  ...DEFAULT_ADVISOR_PROFILE,
+                  id: "claude",
+                  delivery: "suggest",
+                  modelSelection: { provider: "claudeAgent", model: "claude-sonnet-5" },
+                },
+              ],
+              evaluate: (review) =>
+                review.provider === "codex"
+                  ? Deferred.succeed(firstStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.as({ verdict: "silent" }),
+                    )
+                  : Deferred.succeed(secondFinished, undefined).pipe(
+                      Effect.as({ verdict: "silent" }),
+                    ),
+            },
+            (input) =>
+              Effect.gen(function* () {
+                yield* input.emit(activityEvent("tool.completed", "Read the file"));
+                yield* input.emit(activityEvent("turn.completed", "Finished"));
+                yield* Deferred.await(firstStarted);
+                yield* Deferred.await(secondFinished);
+                yield* Deferred.succeed(release, undefined);
+                yield* input.settle;
+                expect(
+                  input.recorder.evaluations.map(({ provider }) => provider).toSorted(),
+                ).toEqual(["claudeAgent", "codex"]);
+              }),
+          ),
+        );
+      }),
+    );
+  });
+
+  it("cancels an active review on Stop without steering or starting a new turn", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        yield* Effect.promise(() =>
+          withReactor(
+            {
+              verdicts: [],
+              evaluate: () =>
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+            },
+            (input) =>
+              Effect.gen(function* () {
+                yield* input.emit(activityEvent("tool.completed", "Read the file"));
+                yield* input.emit(activityEvent("turn.completed", "Finished"));
+                yield* Deferred.await(started);
+                yield* input.emit({
+                  ...activityEvent("turn.completed", "Finished"),
+                  type: "thread.session-stop-requested",
+                  payload: { threadId: THREAD_ID, createdAt: "2026-01-02T00:00:00Z" },
+                } as OrchestrationEvent);
+                yield* input.settle;
+                expect(input.recorder.commands).toContainEqual(
+                  expect.objectContaining({
+                    type: "thread.activity.append",
+                    activity: expect.objectContaining({
+                      payload: expect.objectContaining({ status: "cancelled" }),
+                    }),
+                  }),
+                );
+                expect(
+                  input.recorder.commands.some((command) => command.type === "thread.turn.start"),
+                ).toBe(false);
+                expect(input.recorder.steers).toEqual([]);
+              }),
+          ),
+        );
+      }),
+    );
   });
 
   // Advice the model never received still has to be visible, or the user sees
@@ -284,9 +454,14 @@ describe("AdvisorReactor", () => {
       (input) => oneTurn(input).pipe(Effect.as(input.recorder)),
     );
 
-    const appended = recorder.commands.find((command) => command.type === "thread.activity.append");
-    expect(appended && "activity" in appended ? appended.activity.kind : null).toBe(
-      ADVISOR_ACTIVITY_KIND,
+    expect(recorder.commands).toContainEqual(
+      expect.objectContaining({
+        type: "thread.activity.append",
+        activity: expect.objectContaining({
+          kind: ADVISOR_ACTIVITY_KIND,
+          summary: "simpler with map",
+        }),
+      }),
     );
   });
 

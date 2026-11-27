@@ -233,6 +233,43 @@ only the first two available selected accounts appear in the rail.
 Usage checks follow each account's configured credentials; unassigned thread telemetry and
 provider-wide local totals are not used as a fallback for an individual account.
 
+## Advisors for Codex and Claude
+
+In **Settings → Models → Advisors**, create, edit, enable, disable, or delete
+reviewers. Each has its own Codex or Claude account, model, instructions, review
+timing, source context, and delivery policy. An Advisor can run on a different
+provider from the main conversation. The global switch is off by default; a
+chat can follow that default or override it. OMP chats use their own native
+Advisor settings; Synara never runs a second reviewer on their behalf.
+
+- **Review timing:** at the end of a turn, or also once during long turns.
+  Mid-turn reviews only raise blockers; they do not nitpick unfinished work.
+- **Context:** the user's task and a bounded activity summary. The optional
+  diff context sends bounded staged and unstaged changes to tracked files in
+  the chat's working directory to the selected Advisor account. Only enable it
+  if that account is allowed to receive these changes.
+  **Read-only workspace tools** instead lets the reviewer request `read`,
+  case-insensitive literal `grep`, or `glob` against indexed project files.
+  The mode requires a project workspace. Each review can make up to three inspections; hidden paths, common
+  credential files, and links are excluded from file reads. The selected
+  account receives the returned evidence and may make additional model
+  requests. Advisors never edit files, start commands in the workspace, or
+  inherit tools or MCP servers from the primary agent.
+- **Delivery:** show cards only; steer the same live turn and hold minor notes
+  for the next ordinary human turn; or explicitly permit a blocker to start
+  one follow-up after a completed turn. Review results do not bypass Stop,
+  plan mode, approvals, or input requests. A late live steer never starts a
+  replacement turn.
+
+Reviews make additional model requests using the chosen accounts' quotas.
+They run independently of the chat, with bounded concurrency. The transcript
+records reviews and their outcomes; interrupted reviews are not replayed on
+restart. If a provider's credentials cannot be isolated for review (for
+example, a workspace-managed Codex login), the review fails rather than
+borrowing another account. Advisor definitions live in this execution host's
+settings, not in OMP's `WATCHDOG.yml`. Existing single-Advisor settings are
+retained as the initial editable profile.
+
 ## Keep Synara responsive
 
 Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
