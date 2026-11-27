@@ -19,6 +19,7 @@ import {
   type ExecuteGitResult,
   type GitCoreShape,
 } from "../../git/Services/GitCore.ts";
+import { runProcess } from "../../processRunner.ts";
 import { AdvisorSessionLive } from "./AdvisorSession.ts";
 
 const MAIN_THREAD = "thread-1" as ThreadId;
@@ -129,6 +130,9 @@ describe("AdvisorSession", () => {
         ],
         ({ advisor, harness }) =>
           Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              runProcess("git", ["init", "--quiet"], { cwd: harness.sourceCwd }),
+            );
             mkdirSync(join(harness.sourceCwd, "src"));
             writeFileSync(
               join(harness.sourceCwd, "src", "owner.ts"),

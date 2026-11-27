@@ -250,8 +250,10 @@ Advisor settings; Synara never runs a second reviewer on their behalf.
   if that account is allowed to receive these changes.
   **Read-only workspace tools** instead lets the reviewer request `read`,
   case-insensitive literal `grep`, or `glob` against indexed project files.
-  The mode requires a project workspace. Each review can make up to three inspections; hidden paths, common
-  credential files, and links are excluded from file reads. The selected
+  The mode requires a Git working tree. Each inspection rechecks Git ignore
+  rules, including for tracked files, and returns no project paths or contents
+  if Git cannot verify the rules. Each review can make up to three inspections;
+  hidden paths, common credential files, and links are excluded from file reads. The selected
   account receives the returned evidence and may make additional model
   requests. Advisors never edit files, start commands in the workspace, or
   inherit tools or MCP servers from the primary agent.

@@ -500,19 +500,27 @@ async function mapWithConcurrency<TInput, TOutput>(
   return results;
 }
 
-async function isInsideGitWorkTree(cwd: string): Promise<boolean> {
+async function isInsideGitWorkTree(cwd: string, signal?: AbortSignal): Promise<boolean> {
   const insideWorkTree = await runProcess("git", ["rev-parse", "--is-inside-work-tree"], {
     cwd,
+    signal,
     allowNonZeroExit: true,
     timeoutMs: 5_000,
     maxBufferBytes: 4_096,
   }).catch(() => null);
-  return Boolean(
-    insideWorkTree && insideWorkTree.code === 0 && insideWorkTree.stdout.trim() === "true",
+  return (
+    insideWorkTree?.code === 0 &&
+    !insideWorkTree.timedOut &&
+    !insideWorkTree.stderr &&
+    insideWorkTree.stdout.trim() === "true"
   );
 }
 
-async function filterGitIgnoredPaths(cwd: string, relativePaths: string[]): Promise<string[]> {
+async function filterGitIgnoredPaths(
+  cwd: string,
+  relativePaths: string[],
+  signal?: AbortSignal,
+): Promise<string[] | null> {
   if (relativePaths.length === 0) {
     return relativePaths;
   }
@@ -531,6 +539,7 @@ async function filterGitIgnoredPaths(cwd: string, relativePaths: string[]): Prom
       [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "check-ignore", "--no-index", "-z", "--stdin"],
       {
         cwd,
+        signal,
         allowNonZeroExit: true,
         timeoutMs: 20_000,
         maxBufferBytes: 16 * 1024 * 1024,
@@ -541,19 +550,18 @@ async function filterGitIgnoredPaths(cwd: string, relativePaths: string[]): Prom
     chunk = [];
     chunkBytes = 0;
 
-    if (!checkIgnore) {
-      return false;
-    }
-
     // git-check-ignore exits with 1 when no paths match.
-    if (checkIgnore.code !== 0 && checkIgnore.code !== 1) {
+    if (
+      !checkIgnore ||
+      checkIgnore.timedOut ||
+      checkIgnore.stdoutTruncated ||
+      checkIgnore.stderr ||
+      (checkIgnore.code !== 0 && checkIgnore.code !== 1)
+    ) {
       return false;
     }
 
-    const matchedIgnoredPaths = splitNullSeparatedPaths(
-      checkIgnore.stdout,
-      Boolean(checkIgnore.stdoutTruncated),
-    );
+    const matchedIgnoredPaths = splitNullSeparatedPaths(checkIgnore.stdout, false);
     for (const ignoredPath of matchedIgnoredPaths) {
       ignoredPaths.add(ignoredPath);
     }
@@ -567,19 +575,19 @@ async function filterGitIgnoredPaths(cwd: string, relativePaths: string[]): Prom
       chunkBytes + relativePathBytes > GIT_CHECK_IGNORE_MAX_STDIN_BYTES &&
       !(await flushChunk())
     ) {
-      return relativePaths;
+      return null;
     }
 
     chunk.push(relativePath);
     chunkBytes += relativePathBytes;
 
     if (chunkBytes >= GIT_CHECK_IGNORE_MAX_STDIN_BYTES && !(await flushChunk())) {
-      return relativePaths;
+      return null;
     }
   }
 
   if (!(await flushChunk())) {
-    return relativePaths;
+    return null;
   }
 
   if (ignoredPaths.size === 0) {
@@ -589,8 +597,11 @@ async function filterGitIgnoredPaths(cwd: string, relativePaths: string[]): Prom
   return relativePaths.filter((relativePath) => !ignoredPaths.has(relativePath));
 }
 
-async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex | null> {
-  if (!(await isInsideGitWorkTree(cwd))) {
+async function buildWorkspaceIndexFromGit(
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceIndex | null> {
+  if (!(await isInsideGitWorkTree(cwd, signal))) {
     return null;
   }
 
@@ -610,6 +621,7 @@ async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex |
       ],
       {
         cwd,
+        signal,
         allowNonZeroExit: true,
         timeoutMs: 20_000,
         maxBufferBytes: 16 * 1024 * 1024,
@@ -618,16 +630,26 @@ async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex |
     ).catch(() => null),
     runProcess("git", [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--deleted", "-z"], {
       cwd,
+      signal,
       allowNonZeroExit: true,
       timeoutMs: 20_000,
       maxBufferBytes: 16 * 1024 * 1024,
       outputMode: "truncate",
     }).catch(() => null),
   ]);
-  if (!listedFiles || listedFiles.code !== 0) {
+  if (!listedFiles || listedFiles.timedOut || listedFiles.code !== 0) {
     return null;
   }
-  if (!deletedFiles || deletedFiles.code !== 0 || deletedFiles.stdoutTruncated) {
+  if (
+    !deletedFiles ||
+    deletedFiles.timedOut ||
+    deletedFiles.code !== 0 ||
+    deletedFiles.stdoutTruncated
+  ) {
+    return null;
+  }
+  // Git can warn about unreadable ignore files and still return success.
+  if (listedFiles.stderr || deletedFiles.stderr) {
     return null;
   }
   const deletedPaths = new Set(splitNullSeparatedPaths(deletedFiles.stdout, false));
@@ -639,7 +661,8 @@ async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex |
     .filter((entry) => !deletedPaths.has(entry))
     .map((entry) => toPosixPath(entry))
     .filter((entry) => entry.length > 0 && !isPathInIgnoredDirectory(entry));
-  const filePaths = await filterGitIgnoredPaths(cwd, listedPaths);
+  const filePaths = await filterGitIgnoredPaths(cwd, listedPaths, signal);
+  if (!filePaths) return null;
 
   const directorySet = new Set<string>();
   for (const filePath of filePaths) {
@@ -745,7 +768,7 @@ async function buildWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
       candidateEntries.map((entry) => entry.relativePath),
     );
     const allowedPathSet = shouldFilterWithGitIgnore
-      ? new Set(await filterGitIgnoredPaths(cwd, candidatePaths))
+      ? new Set((await filterGitIgnoredPaths(cwd, candidatePaths)) ?? candidatePaths)
       : null;
 
     for (const candidateEntries of candidateEntriesByDirectory) {
@@ -898,9 +921,10 @@ export async function browseWorkspaceEntries(
   };
 }
 
-/** Indexed files only, with the workspace index's existing ignore and size limits. */
-export async function listIndexedWorkspaceFiles(cwd: string) {
-  const index = await getWorkspaceIndex(cwd);
+/** A fresh, verified Git view, never a cached or filesystem-fallback index. */
+export async function listAdvisorWorkspaceFiles(cwd: string, signal: AbortSignal) {
+  const index = await buildWorkspaceIndexFromGit(cwd, signal);
+  if (!index) return null;
   return {
     paths: index.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
     truncated: index.truncated,

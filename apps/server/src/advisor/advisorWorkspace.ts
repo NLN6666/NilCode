@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { resolveRealPathWithinRoot } from "../workspace/realPathContainment";
-import { listIndexedWorkspaceFiles } from "../workspaceEntries";
+import { listAdvisorWorkspaceFiles } from "../workspaceEntries";
 import { type AdvisorWorkspaceRequest } from "./advisorProtocol";
 
 const MAX_FILE_BYTES = 16 * 1024;
@@ -70,9 +70,8 @@ async function readIndexedText(root: string, relativePath: string) {
   }
 }
 
-/** One isolated view per review; requests cannot choose a different root or run a command. */
+/** Each request rechecks Git visibility; the model cannot select the root. */
 export function createAdvisorWorkspace(cwd: string) {
-  let index: Promise<{ root: string; paths: readonly string[]; truncated: boolean }> | undefined;
   return async (request: AdvisorWorkspaceRequest, signal: AbortSignal): Promise<unknown> => {
     if (signal.aborted) return { error: "Workspace inspection cancelled." };
     if (request.tool === "read" && !allowedPath(request.path)) {
@@ -93,14 +92,13 @@ export function createAdvisorWorkspace(cwd: string) {
     ) {
       return { error: "Use a relative glob with *, **, and ? only." };
     }
-    const snapshot = await (index ??= fs.realpath(cwd).then(async (root) => {
-      if (root === path.parse(root).root)
-        throw new Error("A mounted filesystem root is not a project.");
-      const files = await listIndexedWorkspaceFiles(root);
-      return { root, paths: files.paths.filter(allowedPath), truncated: files.truncated };
-    })).catch(() => null);
-    if (!snapshot || signal.aborted) return { error: "Project files are unavailable." };
-    const { root, paths } = snapshot;
+    const root = await fs.realpath(cwd).catch(() => null);
+    const snapshot =
+      root && root !== path.parse(root).root ? await listAdvisorWorkspaceFiles(root, signal) : null;
+    if (!root || !snapshot || signal.aborted) {
+      return { error: "Project files are unavailable without a verified Git ignore check." };
+    }
+    const paths = snapshot.paths.filter(allowedPath);
     if (request.tool === "read") {
       const file = paths.includes(request.path) ? await readIndexedText(root, request.path) : null;
       if (!file) return { error: "This path is not an indexed project text file." };
