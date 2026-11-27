@@ -21,6 +21,7 @@ import {
 } from "../../provider/Services/ProviderService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ADVISOR_ACTIVITY_KIND, ADVISOR_OBSERVATION_KIND } from "../advisorEventDigest.ts";
+import { ADVISOR_INTERIM_EVALUATION_LINES } from "../advisorPipeline.ts";
 import { AdvisorSession } from "../Services/AdvisorSession.ts";
 import { AdvisorReactor } from "../Services/AdvisorReactor.ts";
 import { AdvisorReactorLive, formatAdvisorDelivery } from "./AdvisorReactor.ts";
@@ -103,6 +104,7 @@ async function withReactor<A>(
     readonly threadProvider?: "codex" | "claudeAgent" | "omp";
     readonly profiles?: readonly AdvisorProfile[];
     readonly running?: boolean;
+    readonly hasPendingApprovals?: boolean;
     readonly evaluate?: (evaluation: Evaluation) => Effect.Effect<AdvisorVerdict | null>;
   },
   body: (input: {
@@ -145,6 +147,7 @@ async function withReactor<A>(
                 workingDirectory: "/repo",
                 advisorEnabled: options.threadOverride ?? null,
                 worktreePath: null,
+                hasPendingApprovals: options.hasPendingApprovals ?? false,
                 latestTurn: { turnId: TURN_ID, state: options.running ? "running" : "completed" },
                 session: options.running ? { activeTurnId: TURN_ID } : null,
               }),
@@ -334,29 +337,54 @@ describe("AdvisorReactor", () => {
     expect(recorder.steers).toEqual([]);
   });
 
-  it("pins live redirection to the reviewed turn and provider session", async () => {
-    const recorder = await withReactor(
-      {
-        running: true,
-        threadProvider: "claudeAgent",
-        verdicts: [{ verdict: "advise", severity: "blocker", message: "Do not delete user files" }],
-      },
-      (input) =>
-        Effect.gen(function* () {
-          for (let index = 0; index < 50; index += 1) {
-            yield* input.emit(activityEvent("tool.completed", `Tool ${index}`));
-          }
-          yield* input.settle;
-          return input.recorder;
+  it.each([
+    { threadProvider: "claudeAgent", hasPendingApprovals: false, channel: "steer" },
+    { threadProvider: "codex", hasPendingApprovals: false, channel: "steer" },
+    { threadProvider: "codex", hasPendingApprovals: true, channel: "preserve" },
+  ] as const)(
+    "$threadProvider live blocker goes to $channel (pending approval: $hasPendingApprovals)",
+    async ({ threadProvider, hasPendingApprovals, channel }) => {
+      const recorder = await withReactor(
+        {
+          running: true,
+          threadProvider,
+          hasPendingApprovals,
+          verdicts: [
+            { verdict: "advise", severity: "blocker", message: "Do not delete user files" },
+          ],
+        },
+        (input) =>
+          Effect.gen(function* () {
+            for (let index = 0; index < ADVISOR_INTERIM_EVALUATION_LINES; index += 1) {
+              yield* input.emit(activityEvent("tool.completed", `Tool ${index}`));
+            }
+            yield* input.settle;
+            return input.recorder;
+          }),
+      );
+      expect(recorder.steers).toEqual(
+        channel === "steer"
+          ? [
+              expect.objectContaining({
+                expectedTurnId: TURN_ID,
+                expectedLifecycleGeneration: "runtime-1",
+              }),
+            ]
+          : [],
+      );
+      expect(recorder.commands).toContainEqual(
+        expect.objectContaining({
+          type: "thread.activity.append",
+          activity: expect.objectContaining({
+            kind: ADVISOR_ACTIVITY_KIND,
+            turnId: TURN_ID,
+            payload: expect.objectContaining({ channel }),
+          }),
         }),
-    );
-    expect(recorder.steers).toEqual([
-      expect.objectContaining({
-        expectedTurnId: TURN_ID,
-        expectedLifecycleGeneration: "runtime-1",
-      }),
-    ]);
-  });
+      );
+      expect(recorder.commands.some((command) => command.type === "thread.turn.start")).toBe(false);
+    },
+  );
 
   it("keeps other reviews moving while a Codex review is waiting", async () => {
     await Effect.runPromise(
