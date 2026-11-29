@@ -37,8 +37,8 @@ export interface ProjectScriptRunOptions {
   worktreePath?: string | null;
   rememberAsLastInvoked?: boolean;
   throwOnError?: boolean;
-  /** Worktree setup prepares one chat's checkout, so it stays in that chat even in a shared project. */
-  threadScoped?: boolean;
+  /** The run prepares a new worktree; see `resolveProjectScriptTerminalScope` for its scope. */
+  worktreeSetup?: boolean;
 }
 
 export interface ProjectScriptRunResult {

@@ -419,7 +419,7 @@ it("runs worktree setup in each chat even when the project shares its actions", 
             .runProjectScript(script, {
               cwd: `/worktrees/${props.thread.id}`,
               rememberAsLastInvoked: false,
-              threadScoped: true,
+              worktreeSetup: true,
             })
             .then((result) => results.push(result))
         }

@@ -105,7 +105,8 @@ export function useChatProjectScripts({
       if (!api || !activeThreadId || !activeProject || !activeThread) return null;
       const terminalThreadId = resolveProjectScriptTerminalScope({
         isService: script.port != null,
-        sharedAcrossProject: sharedAcrossProject && options?.threadScoped !== true,
+        sharedAcrossProject,
+        worktreeSetup: options?.worktreeSetup === true,
         projectId: activeProjectId,
         threadId: activeThreadId,
       });

@@ -548,7 +548,7 @@ export function useChatTurnExecution({
               worktreePath: nextThreadWorktreePath,
               rememberAsLastInvoked: false,
               throwOnError: true,
-              threadScoped: true,
+              worktreeSetup: true,
             };
             if (nextThreadWorktreePath) {
               setupScriptOptions.cwd = nextThreadWorktreePath;

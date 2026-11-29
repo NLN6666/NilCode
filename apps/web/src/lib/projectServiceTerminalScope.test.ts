@@ -79,4 +79,35 @@ describe("resolveProjectScriptTerminalScope", () => {
       }),
     );
   });
+
+  it("keeps a portless worktree setup run in its chat even when the project shares", () => {
+    expect(
+      resolveProjectScriptTerminalScope({
+        isService: false,
+        sharedAcrossProject: true,
+        worktreeSetup: true,
+        projectId: PROJECT_ERP,
+        threadId: THREAD_A,
+      }),
+    ).toBe(`project-action:${THREAD_A}`);
+  });
+
+  // A port is a project singleton, so a setup run that declares one stays project-wide.
+  it("keeps a worktree setup run that declares a port project-wide", () => {
+    expect(
+      resolveProjectScriptTerminalScope({
+        isService: true,
+        sharedAcrossProject: true,
+        worktreeSetup: true,
+        projectId: PROJECT_ERP,
+        threadId: THREAD_A,
+      }),
+    ).toBe(
+      resolveProjectScriptTerminalScope({
+        isService: true,
+        projectId: PROJECT_ERP,
+        threadId: THREAD_B,
+      }),
+    );
+  });
 });

@@ -32,14 +32,20 @@ export function projectServiceTerminalThreadId(projectId: ProjectId): ThreadId {
  * A project that shares one browser across its chats shares its actions too: the preview the
  * browser shows is fed by whatever action started it, so every chat must see and stop the same
  * run even when the action declares no port.
+ *
+ * Precedence: a service is always project-wide, since its port is a project singleton. Browser
+ * sharing widens only portless runs, and never a worktree setup run — that prepares one chat's
+ * checkout, so another chat's setup must not count as a duplicate of it.
  */
 export function resolveProjectScriptTerminalScope(input: {
   isService: boolean;
   sharedAcrossProject?: boolean;
+  worktreeSetup?: boolean;
   projectId: ProjectId | null;
   threadId: ThreadId | null;
 }): ThreadId | null {
-  if ((input.isService || input.sharedAcrossProject === true) && input.projectId !== null) {
+  const shared = input.sharedAcrossProject === true && input.worktreeSetup !== true;
+  if ((input.isService || shared) && input.projectId !== null) {
     return projectServiceTerminalThreadId(input.projectId);
   }
   return input.threadId === null
