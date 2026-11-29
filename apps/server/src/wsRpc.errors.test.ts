@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { toWsRpcError } from "./wsRpc";
 import {
@@ -42,5 +43,28 @@ describe("orchestration RPC rejection evidence", () => {
     }),
   ])("does not turn ambiguous errors into rejection evidence: $name", (error) => {
     expect(toWsRpcError(error, "Dispatch failed").code).toBeUndefined();
+  });
+});
+
+describe("promise-backed RPC failures", () => {
+  it("reports the rejection wrapped by Effect.tryPromise instead of the generic wrapper", async () => {
+    const failure = await Effect.runPromise(
+      Effect.flip(Effect.tryPromise(() => Promise.reject(new Error("Preview file not found.")))),
+    );
+
+    expect(failure.message).toBe("An error occurred in Effect.tryPromise");
+    expect(toWsRpcError(failure, "Failed to create local file preview grant").message).toBe(
+      "Preview file not found.",
+    );
+  });
+
+  it("keeps the fallback when the rejection carries no message", async () => {
+    const failure = await Effect.runPromise(
+      Effect.flip(Effect.tryPromise(() => Promise.reject("opaque"))),
+    );
+
+    expect(toWsRpcError(failure, "Failed to create local file preview grant").message).toBe(
+      "Failed to create local file preview grant",
+    );
   });
 });

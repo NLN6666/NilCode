@@ -297,6 +297,7 @@ import {
   type WsConnectionSession,
 } from "./wsConnectionSessions";
 import { makeAccountRpcHandlers } from "./wsAccountRpc";
+import { unwrapTryPromiseError } from "./accountRpcErrors";
 import { makeHostsRpcHandlers } from "./wsHostsRpc";
 import {
   RemoteSessionRegistryService,
@@ -435,7 +436,10 @@ function readDescendantProcesses(rootPid: number): Promise<ProcessTableRow[]> {
   });
 }
 
-export function toWsRpcError(cause: unknown, fallbackMessage: string) {
+export function toWsRpcError(rawCause: unknown, fallbackMessage: string) {
+  // A bare `Effect.tryPromise` reports every rejection as "An error occurred in
+  // Effect.tryPromise"; the client needs the rejection it wraps.
+  const cause = unwrapTryPromiseError(rawCause);
   if (Schema.is(WsRpcError)(cause)) {
     return cause;
   }
