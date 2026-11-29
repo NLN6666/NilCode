@@ -199,7 +199,7 @@ import {
   recordGitHandoffResult,
 } from "./gitHandoffOperations";
 import { DEFAULT_RESOLVED_KEYBINDINGS, Keybindings } from "./keybindings";
-import { createLocalPreviewGrant } from "./localImageFiles";
+import { createLocalPreviewGrant, LocalPreviewGrantError } from "./localImageFiles";
 import { listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
@@ -297,7 +297,6 @@ import {
   type WsConnectionSession,
 } from "./wsConnectionSessions";
 import { makeAccountRpcHandlers } from "./wsAccountRpc";
-import { unwrapTryPromiseError } from "./accountRpcErrors";
 import { makeHostsRpcHandlers } from "./wsHostsRpc";
 import {
   RemoteSessionRegistryService,
@@ -436,10 +435,21 @@ function readDescendantProcesses(rootPid: number): Promise<ProcessTableRow[]> {
   });
 }
 
-export function toWsRpcError(rawCause: unknown, fallbackMessage: string) {
-  // A bare `Effect.tryPromise` reports every rejection as "An error occurred in
-  // Effect.tryPromise"; the client needs the rejection it wraps.
-  const cause = unwrapTryPromiseError(rawCause);
+// The grant's own refusals ("Preview file not found.", ...) are written for the
+// user; any other rejection may carry raw host details and keeps the generic mapping.
+export function createPresentableLocalPreviewGrant(
+  input: Parameters<typeof createLocalPreviewGrant>[0],
+) {
+  return Effect.tryPromise(() => createLocalPreviewGrant(input)).pipe(
+    Effect.mapError((error) =>
+      error.cause instanceof LocalPreviewGrantError
+        ? new WsRpcError({ message: error.cause.message })
+        : error,
+    ),
+  );
+}
+
+export function toWsRpcError(cause: unknown, fallbackMessage: string) {
   if (Schema.is(WsRpcError)(cause)) {
     return cause;
   }
@@ -2132,9 +2142,7 @@ const makeWsRpcHandlersLayer = () =>
             Effect.gen(function* () {
               // Absolute requests retain their existing explicit-file semantics.
               if (path.isAbsolute(input.path)) {
-                return yield* Effect.tryPromise(() =>
-                  createLocalPreviewGrant({ requestedPath: input.path }),
-                );
+                return yield* createPresentableLocalPreviewGrant({ requestedPath: input.path });
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
@@ -2160,14 +2168,12 @@ const makeWsRpcHandlersLayer = () =>
                 cwd,
                 requestedPaths: [input.path],
               }).pipe(Effect.provideService(GitCore, git));
-              return yield* Effect.tryPromise(() =>
-                createLocalPreviewGrant({
-                  requestedPath: input.path,
-                  cwd,
-                  homeDir: config.homeDir,
-                  worktreeRoots,
-                }),
-              );
+              return yield* createPresentableLocalPreviewGrant({
+                requestedPath: input.path,
+                cwd,
+                homeDir: config.homeDir,
+                worktreeRoots,
+              });
             }),
             "Failed to create local file preview grant",
           ),

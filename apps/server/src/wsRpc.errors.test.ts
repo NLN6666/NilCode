@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { toWsRpcError } from "./wsRpc";
+import { createPresentableLocalPreviewGrant, toWsRpcError } from "./wsRpc";
 import {
   OrchestrationCommandInvariantError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -46,25 +50,25 @@ describe("orchestration RPC rejection evidence", () => {
   });
 });
 
-describe("promise-backed RPC failures", () => {
-  it("reports the rejection wrapped by Effect.tryPromise instead of the generic wrapper", async () => {
+describe("local preview grant failures", () => {
+  it("tells the client why the grant was refused", async () => {
+    const missing = path.join(tmpdir(), `synara-missing-${randomUUID()}.png`);
     const failure = await Effect.runPromise(
-      Effect.flip(Effect.tryPromise(() => Promise.reject(new Error("Preview file not found.")))),
+      Effect.flip(createPresentableLocalPreviewGrant({ requestedPath: missing })),
     );
 
-    expect(failure.message).toBe("An error occurred in Effect.tryPromise");
     expect(toWsRpcError(failure, "Failed to create local file preview grant").message).toBe(
       "Preview file not found.",
     );
   });
 
-  it("keeps the fallback when the rejection carries no message", async () => {
+  it("does not expose other promise rejections, which may carry host paths", async () => {
     const failure = await Effect.runPromise(
-      Effect.flip(Effect.tryPromise(() => Promise.reject("opaque"))),
+      Effect.flip(
+        Effect.tryPromise(() => Promise.reject(new Error("ENOENT: C:\\host\\secret.json"))),
+      ),
     );
 
-    expect(toWsRpcError(failure, "Failed to create local file preview grant").message).toBe(
-      "Failed to create local file preview grant",
-    );
+    expect(toWsRpcError(failure, "Failed to read").message).not.toContain("secret");
   });
 });

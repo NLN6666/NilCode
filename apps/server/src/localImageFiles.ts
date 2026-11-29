@@ -39,6 +39,12 @@ export interface LocalPreviewGrantResult {
 }
 
 const LOCAL_PREVIEW_GRANT_TTL_MS = 2 * 60 * 1000;
+
+/** A grant refusal whose message is safe to show the requesting client. */
+export class LocalPreviewGrantError extends Error {
+  override readonly name = "LocalPreviewGrantError";
+}
+
 const localPreviewGrantByToken = new Map<string, { realFilePath: string; expiresAtMs: number }>();
 
 function pruneExpiredPreviewGrants(nowMs = Date.now()): void {
@@ -250,7 +256,7 @@ export async function createLocalPreviewGrant(input: {
 }): Promise<LocalPreviewGrantResult> {
   const requestedPath = input.requestedPath.trim();
   if (!requestedPath || requestedPath.includes("\0")) {
-    throw new Error("Invalid local preview path.");
+    throw new LocalPreviewGrantError("Invalid local preview path.");
   }
 
   let realFilePath: string | null;
@@ -261,7 +267,7 @@ export async function createLocalPreviewGrant(input: {
     const realCwd =
       input.cwd && path.isAbsolute(input.cwd) ? await realpathOrNull(input.cwd) : null;
     if (!realCwd) {
-      throw new Error("Relative local files need an available workspace.");
+      throw new LocalPreviewGrantError("Relative local files need an available workspace.");
     }
     const candidate = path.resolve(realCwd, requestedPath);
     realFilePath = await realpathOrNull(candidate);
@@ -282,7 +288,9 @@ export async function createLocalPreviewGrant(input: {
           );
       }
       if (!allowed) {
-        throw new Error("Preview file is outside the workspace and registered worktrees.");
+        throw new LocalPreviewGrantError(
+          "Preview file is outside the workspace and registered worktrees.",
+        );
       }
     } else if (input.homeDir) {
       // Reuse the existing bounded relocation policy only for genuinely missing
@@ -295,11 +303,11 @@ export async function createLocalPreviewGrant(input: {
     }
   }
   if (!realFilePath) {
-    throw new Error("Preview file not found.");
+    throw new LocalPreviewGrantError("Preview file not found.");
   }
   const stat = await fs.stat(realFilePath).catch(() => null);
   if (!stat?.isFile()) {
-    throw new Error("Preview path is not a file.");
+    throw new LocalPreviewGrantError("Preview path is not a file.");
   }
 
   const expiresAtMs = Date.now() + LOCAL_PREVIEW_GRANT_TTL_MS;
