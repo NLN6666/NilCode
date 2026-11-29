@@ -137,6 +137,8 @@ const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
     isProjectImport: Schema.Number,
     createBranchFlowCompleted: Schema.Number,
     isPinned: Schema.Number,
+    // Stored as INTEGER/NULL; null means "follow the global setting".
+    advisorEnabled: Schema.optional(Schema.NullOr(Schema.Number)),
     usageLimitRecovery: Schema.optional(Schema.NullOr(Schema.fromJsonString(UsageLimitRecovery))),
     usageLimitRecoverySource: Schema.optional(
       Schema.NullOr(Schema.fromJsonString(UsageLimitRecoverySource)),
@@ -166,6 +168,7 @@ const ProjectionThreadShellDbRowSchema = Schema.Struct(ProjectionThreadShellFiel
     isProjectImport: Schema.Number,
     createBranchFlowCompleted: Schema.Number,
     isPinned: Schema.Number,
+    advisorEnabled: Schema.optional(Schema.NullOr(Schema.Number)),
     usageLimitRecovery: Schema.optional(Schema.NullOr(Schema.fromJsonString(UsageLimitRecovery))),
     usageLimitRecoverySource: Schema.optional(
       Schema.NullOr(Schema.fromJsonString(UsageLimitRecoverySource)),
@@ -898,7 +901,7 @@ function toProjectedThreadShellFromStoredSummary(input: {
     updatedAt: threadRow.updatedAt,
     archivedAt: threadRow.archivedAt ?? null,
     settledAt: threadRow.settledAt ?? null,
-    advisorEnabled: threadRow.advisorEnabled ?? null,
+    advisorEnabled: threadRow.advisorEnabled == null ? null : threadRow.advisorEnabled > 0,
     usageLimitRecoverySource: threadRow.usageLimitRecoverySource ?? null,
     usageLimitRecovery: threadRow.usageLimitRecovery ?? null,
     usageLimitRecoveryCancelledAt: threadRow.usageLimitRecoveryCancelledAt ?? null,
@@ -974,7 +977,7 @@ function toProjectedThread(input: {
     updatedAt: threadRow.updatedAt,
     archivedAt: threadRow.archivedAt ?? null,
     settledAt: threadRow.settledAt ?? null,
-    advisorEnabled: threadRow.advisorEnabled ?? null,
+    advisorEnabled: threadRow.advisorEnabled == null ? null : threadRow.advisorEnabled > 0,
     usageLimitRecoverySource: threadRow.usageLimitRecoverySource ?? null,
     usageLimitRecovery: threadRow.usageLimitRecovery ?? null,
     usageLimitRecoveryCancelledAt: threadRow.usageLimitRecoveryCancelledAt ?? null,
@@ -2647,6 +2650,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           updated_at AS "updatedAt",
           archived_at AS "archivedAt",
           settled_at AS "settledAt",
+          advisor_enabled AS "advisorEnabled",
           usage_limit_recovery_source_json AS "usageLimitRecoverySource",
           usage_limit_recovery_json AS "usageLimitRecovery",
           usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",

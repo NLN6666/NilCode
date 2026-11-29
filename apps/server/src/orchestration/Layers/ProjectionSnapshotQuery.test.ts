@@ -619,6 +619,65 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     }),
   );
 
+  it.effect("reads a persisted per-thread advisor override from its INTEGER column", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-09-16T10:00:00.000Z";
+      yield* sql`DELETE FROM projection_projects`;
+      yield* sql`DELETE FROM projection_threads`;
+      yield* sql`DELETE FROM projection_state`;
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, scripts_json, created_at, updated_at
+        ) VALUES ('advisor-project', 'Advisor', '/tmp/advisor', '[]', ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, advisor_enabled, created_at, updated_at
+        ) VALUES
+          ('advisor-on', 'advisor-project', 'On', '{"provider":"claudeAgent","model":"claude-opus-4-6"}', 1, ${now}, ${now}),
+          ('advisor-off', 'advisor-project', 'Off', '{"provider":"claudeAgent","model":"claude-opus-4-6"}', 0, ${now}, ${now}),
+          ('advisor-default', 'advisor-project', 'Default', '{"provider":"claudeAgent","model":"claude-opus-4-6"}', NULL, ${now}, ${now})
+      `;
+
+      const expected = { "advisor-on": true, "advisor-off": false, "advisor-default": null };
+      for (const snapshot of [
+        yield* query.getSnapshot(),
+        yield* query.getShellSnapshot(),
+        yield* query.getCommandReadModel(),
+      ]) {
+        for (const [id, value] of Object.entries(expected)) {
+          assert.strictEqual(
+            snapshot.threads.find((thread) => thread.id === id)?.advisorEnabled,
+            value,
+          );
+        }
+      }
+      for (const [id, value] of Object.entries(expected)) {
+        const threadId = asThreadId(id);
+        assert.strictEqual(
+          Option.getOrNull(yield* query.getThreadShellById(threadId))?.advisorEnabled,
+          value,
+        );
+        assert.strictEqual(
+          Option.getOrNull(
+            yield* query.getThreadShellById(threadId, { includeLatestMessageActivity: true }),
+          )?.advisorEnabled,
+          value,
+        );
+        assert.strictEqual(
+          Option.getOrNull(yield* query.getThreadDetailById(threadId))?.advisorEnabled,
+          value,
+        );
+      }
+      const batch = yield* query.getThreadShellsByIds(Object.keys(expected).map(asThreadId));
+      for (const [id, value] of Object.entries(expected)) {
+        assert.strictEqual(batch.find((thread) => thread.id === id)?.advisorEnabled, value);
+      }
+    }),
+  );
+
   it.effect(
     "selects the latest turn per thread with stable ties and preserves historical update time",
     () =>
