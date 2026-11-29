@@ -57,17 +57,45 @@ type FailureReason =
   | "output"
   | "cancelled";
 
+const RPC_METHODS = ["initialize", "thread/start", "turn/start"] as const;
+type RpcMethod = (typeof RPC_METHODS)[number] | "other";
+
+// Which check rejected the run. Fixed labels only, so they are safe to log;
+// "provider" alone could not tell a stalled handshake from a refused turn.
+type FailureDetail =
+  | `rpc-timeout:${RpcMethod}`
+  | `rpc-rejected:${RpcMethod}`
+  | "error-notification"
+  | "turn-aborted"
+  | "turn-not-completed"
+  | "turn-id-mismatch"
+  | "unexpected-item"
+  | "server-request"
+  | "malformed-message"
+  | "unsupported-version"
+  | "invalid-thread-start"
+  | "invalid-turn-start"
+  | "process-ended"
+  | "nonzero-exit-or-empty";
+
 class AdvisorInferenceError extends Error {
-  constructor(readonly reason: FailureReason) {
+  constructor(
+    readonly reason: FailureReason,
+    readonly detail?: FailureDetail,
+  ) {
     // Never incorporate provider output, prompts, account paths, or credentials.
     super(`Advisor inference failed (${reason}).`);
   }
 }
 
-/** The failure stage, safe to log: a fixed enum, never provider output. */
-function failureReason(cause: Cause.Cause<unknown>): FailureReason | "unknown" {
+/** The failure stage, safe to log: fixed labels, never provider output. */
+function failureLabels(cause: Cause.Cause<unknown>): {
+  readonly reason: FailureReason | "unknown";
+  readonly detail?: FailureDetail;
+} {
   const error = Cause.squash(cause);
-  return error instanceof AdvisorInferenceError ? error.reason : "unknown";
+  if (!(error instanceof AdvisorInferenceError)) return { reason: "unknown" };
+  return error.detail ? { reason: error.reason, detail: error.detail } : { reason: error.reason };
 }
 
 function readEffort(selection: AdvisorModelSelection): string | undefined {
@@ -109,11 +137,11 @@ function runClaude(
       child.stderr.off("data", onStderr);
       child.stderr.off("error", onError);
     };
-    const fail = (reason: FailureReason) => {
+    const fail = (reason: FailureReason, detail?: FailureDetail) => {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new AdvisorInferenceError(reason));
+      reject(new AdvisorInferenceError(reason, detail));
     };
     const accountOutput = (bytes: number) => {
       outputBytes += bytes;
@@ -131,13 +159,13 @@ function runClaude(
     };
     // Stderr is drained but never retained or included in diagnostics.
     const onStderr = (value: Buffer) => accountOutput(value.byteLength);
-    const onError = () => fail("provider");
+    const onError = () => fail("provider", "process-ended");
     const onAbort = () => fail("cancelled");
     const onClose = (code: number | null) => {
       if (settled) return;
       const reply = Buffer.concat(chunks, replyBytes).toString("utf8").trim();
       if (code !== 0 || reply.length === 0) {
-        fail("provider");
+        fail("provider", "nonzero-exit-or-empty");
         return;
       }
       settled = true;
@@ -153,7 +181,8 @@ function runClaude(
     child.stderr.on("error", onError);
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
-    else if (child.exitCode !== null || child.signalCode !== null) fail("provider");
+    else if (child.exitCode !== null || child.signalCode !== null)
+      fail("provider", "process-ended");
     else child.stdin.end(prompt, "utf8");
   });
 }
@@ -172,8 +201,16 @@ async function runCodex(
   );
   const requests = new JsonRpcStdioRequestRegistry({
     requestTimeoutMs: ADVISOR_SETUP_TIMEOUT_MS,
-    timeoutError: () => new AdvisorInferenceError("provider"),
-    responseError: () => new AdvisorInferenceError("provider"),
+    timeoutError: (method) =>
+      new AdvisorInferenceError(
+        "provider",
+        `rpc-timeout:${RPC_METHODS.find((known) => known === method) ?? "other"}`,
+      ),
+    responseError: ({ method }) =>
+      new AdvisorInferenceError(
+        "provider",
+        `rpc-rejected:${RPC_METHODS.find((known) => known === method) ?? "other"}`,
+      ),
   });
   let active = true;
   let failure: AdvisorInferenceError | undefined;
@@ -190,10 +227,10 @@ async function runCodex(
   });
   // A transport can fail while initialize/thread/start is still being awaited.
   void completion.catch(() => {});
-  const fail = (reason: FailureReason) => {
+  const fail = (reason: FailureReason, detail?: FailureDetail) => {
     if (!active) return;
     active = false;
-    const error = new AdvisorInferenceError(reason);
+    const error = new AdvisorInferenceError(reason, detail);
     failure = error;
     requests.rejectAll(error);
     writer.close(error);
@@ -204,7 +241,7 @@ async function runCodex(
     if (outputBytes > ADVISOR_MAX_OUTPUT_BYTES) fail("output");
   };
   const onStderr = (value: Buffer) => accountOutput(value.byteLength);
-  const onError = () => fail("provider");
+  const onError = () => fail("provider", "process-ended");
   const onAbort = () => fail("cancelled");
   const onStdout = (value: Buffer) => {
     if (!active) return;
@@ -214,7 +251,7 @@ async function runCodex(
       for (const line of framer.push(value)) {
         if (!active) return;
         const message = asRecord(JSON.parse(line));
-        if (!message) throw new AdvisorInferenceError("provider");
+        if (!message) throw new AdvisorInferenceError("provider", "malformed-message");
         const id = message.id;
         if (typeof id === "number" || typeof id === "string") {
           if (typeof message.method === "string") {
@@ -223,7 +260,7 @@ async function runCodex(
             void writer
               .write({ id, error: { code: -32601, message: "Advisor tools are disabled." } })
               .catch(() => {});
-            fail("provider");
+            fail("provider", "server-request");
             return;
           }
           requests.handleResponse({
@@ -241,7 +278,7 @@ async function runCodex(
         const eventTurnId = typeof params.turnId === "string" ? params.turnId : turn?.id;
         if (message.method === "turn/started" && typeof eventTurnId === "string") {
           if (turnId !== undefined && turnId !== eventTurnId) {
-            fail("provider");
+            fail("provider", "turn-id-mismatch");
             return;
           }
           turnId = eventTurnId;
@@ -253,7 +290,7 @@ async function runCodex(
             !item ||
             !["agentMessage", "userMessage", "reasoning", "plan"].includes(String(item.type))
           ) {
-            fail("provider");
+            fail("provider", "unexpected-item");
             return;
           }
           if (
@@ -277,7 +314,7 @@ async function runCodex(
           messages.set(params.itemId, text);
         } else if (message.method === "turn/completed") {
           if (turn?.status !== "completed") {
-            fail("provider");
+            fail("provider", "turn-not-completed");
             return;
           }
           const reply = [...messages.values()].at(-1)?.trim();
@@ -286,16 +323,16 @@ async function runCodex(
             return;
           }
           complete(reply);
-        } else if (
-          message.method === "turn/aborted" ||
-          (message.method === "error" && params.willRetry !== true)
-        ) {
-          fail("provider");
+        } else if (message.method === "turn/aborted") {
+          fail("provider", "turn-aborted");
+          return;
+        } else if (message.method === "error" && params.willRetry !== true) {
+          fail("provider", "error-notification");
           return;
         }
       }
-    } catch {
-      fail("provider");
+    } catch (error) {
+      fail("provider", error instanceof AdvisorInferenceError ? error.detail : "malformed-message");
     }
   };
   child.on("error", onError);
@@ -310,7 +347,7 @@ async function runCodex(
   try {
     if (signal.aborted) throw new AdvisorInferenceError("cancelled");
     if (child.exitCode !== null || child.signalCode !== null)
-      throw new AdvisorInferenceError("provider");
+      throw new AdvisorInferenceError("provider", "process-ended");
     const initialize = asRecord(
       await requests.request(
         "initialize",
@@ -324,7 +361,7 @@ async function runCodex(
     const version =
       typeof initialize?.userAgent === "string" ? parseCodexCliVersion(initialize.userAgent) : null;
     if (version === null || !isCodexCliVersionSupported(version)) {
-      throw new AdvisorInferenceError("provider");
+      throw new AdvisorInferenceError("provider", "unsupported-version");
     }
     await writer.write({ method: "initialized" });
     const opened = asRecord(
@@ -341,7 +378,8 @@ async function runCodex(
       ),
     );
     const openedThread = asRecord(opened?.thread);
-    if (typeof openedThread?.id !== "string") throw new AdvisorInferenceError("provider");
+    if (typeof openedThread?.id !== "string")
+      throw new AdvisorInferenceError("provider", "invalid-thread-start");
     threadId = openedThread.id;
     turnRequested = true;
     const effort = readEffort(input.modelSelection);
@@ -365,7 +403,7 @@ async function runCodex(
       typeof startedTurn?.id !== "string" ||
       (turnId !== undefined && startedTurn.id !== turnId)
     ) {
-      throw new AdvisorInferenceError("provider");
+      throw new AdvisorInferenceError("provider", "invalid-turn-start");
     }
     turnId = startedTurn.id;
     const reply = await completion;
@@ -617,7 +655,7 @@ export const make = Effect.gen(function* () {
             ? Effect.interrupt
             : Effect.logWarning("advisor inference failed", {
                 provider: input.modelSelection.provider,
-                reason: failureReason(cause),
+                ...failureLabels(cause),
               }).pipe(Effect.as(null)),
         ),
       );
