@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { AdvisorModelSelection } from "@synara/contracts";
+import type { AdvisorModelSelection, OutboundProxyServerSettings } from "@synara/contracts";
 import type { RuntimeSpawnOptions } from "@synara/shared/processRuntime";
 import { Effect, Layer, Logger } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -250,6 +250,7 @@ function run(
     import("../Services/AdvisorInference.ts").AdvisorInferenceShape["run"]
   >[0]["providerOptions"],
   signal?: AbortSignal,
+  proxy?: OutboundProxyServerSettings,
 ): Promise<string | null> {
   const logger = Logger.make(({ message }) => logs.push(JSON.stringify(message)));
   return Effect.runPromise(
@@ -260,6 +261,7 @@ function run(
         prompt,
         cwd: sourceHome,
         ...(providerOptions === undefined ? {} : { providerOptions }),
+        ...(proxy === undefined ? {} : { proxy }),
       });
     }).pipe(
       Effect.provide(
@@ -373,6 +375,51 @@ describe("AdvisorInference", () => {
     selectedChild = codexChild({ toolCall: true });
     expect(await run()).toBeNull();
     expect(runtime.teardown).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies each Synara proxy mode to the advisor process like Synara's own requests", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://inherited-https:1");
+    vi.stubEnv("HTTP_PROXY", "http://inherited-http:2");
+    const runWith = async (
+      proxy: OutboundProxyServerSettings,
+      model: AdvisorModelSelection = CODEX_MODEL,
+    ) => {
+      if (model.provider === "codex") selectedChild = codexChild();
+      else {
+        selectedChild = fakeChild();
+        selectedChild.stdin.on("finish", () => selectedChild.finish(0, '{"verdict":"silent"}'));
+      }
+      expect(await run(model, undefined, undefined, undefined, proxy)).toBe('{"verdict":"silent"}');
+      return launch?.options.env ?? {};
+    };
+
+    // env: the inherited routing is kept, including distinct HTTP and HTTPS proxies.
+    const inherited = await runWith({ mode: "env", url: "http://127.0.0.1:7897", noProxy: "" });
+    expect(inherited.HTTPS_PROXY).toBe("http://inherited-https:1");
+    expect(inherited.HTTP_PROXY).toBe("http://inherited-http:2");
+
+    // off: direct even though proxy variables are exported.
+    const direct = await runWith({ mode: "off", url: "", noProxy: "" });
+    expect(direct.HTTPS_PROXY).toBeUndefined();
+    expect(direct.HTTP_PROXY).toBeUndefined();
+
+    // manual: replaces the inherited variables, for Codex and Claude alike.
+    const manual = {
+      mode: "manual",
+      url: "http://127.0.0.1:7897",
+      noProxy: "localhost, 127.0.0.1",
+    } as const;
+    for (const model of [CODEX_MODEL, CLAUDE_MODEL]) {
+      const env = await runWith(manual, model);
+      for (const key of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+        expect(env[key]).toBe("http://127.0.0.1:7897/");
+      }
+      expect(env.NO_PROXY).toBe("localhost,127.0.0.1");
+    }
+
+    // A malformed manual URL connects directly, as Synara's own requests do.
+    const malformed = await runWith({ mode: "manual", url: "not a url", noProxy: "" });
+    expect(malformed.HTTPS_PROXY).toBeUndefined();
   });
 
   it("logs a Codex turn error as whitelisted labels without its provider text", async () => {

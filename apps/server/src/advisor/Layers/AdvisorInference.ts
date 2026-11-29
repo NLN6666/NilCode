@@ -15,6 +15,7 @@ import {
   prepareCodexAuthTracking,
 } from "../../codexProcessEnv.ts";
 import { ServerConfig } from "../../config.ts";
+import { resolveOutboundProxy } from "../../outboundProxyRuntime.ts";
 import {
   assertNoExternalCodexConfigLayers,
   buildCodexTextGenerationChildEnv,
@@ -149,6 +150,35 @@ function readEffort(selection: AdvisorModelSelection): string | undefined {
     if (effort === "ultracode") return "xhigh";
   }
   return effort;
+}
+
+const PROXY_ENV_KEYS = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+] as const;
+
+// Codex and Claude do their own networking, so Synara's proxy setting can only
+// reach them through the standard variables. Same contract as Synara's own
+// requests: "env" keeps the inherited variables, "off" connects directly even
+// when they are set, and "manual" replaces them (a malformed URL means direct).
+function applyProxySetting(
+  env: Record<string, string | undefined>,
+  setting: AdvisorInferenceInput["proxy"],
+): void {
+  if (setting === undefined || setting.mode === "env") return;
+  for (const key of PROXY_ENV_KEYS) delete env[key];
+  const proxy = resolveOutboundProxy({ network: { proxy: setting }, env: {} });
+  if (!proxy) return;
+  for (const key of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+    env[key] = proxy.url.href;
+  }
+  for (const key of ["NO_PROXY", "no_proxy"]) env[key] = proxy.noProxy.join(",");
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -513,6 +543,7 @@ export const make = Effect.gen(function* () {
           TMP: tempPath,
           TEMP: tempPath,
         });
+        applyProxySetting(env, input.proxy);
         return {
           binaryPath: claude?.binaryPath?.trim() || "claude",
           cwd,
@@ -605,6 +636,7 @@ export const make = Effect.gen(function* () {
         catch: () => new AdvisorInferenceError("prepare"),
       });
       env.PWD = cwd;
+      applyProxySetting(env, input.proxy);
       return {
         binaryPath: codex?.binaryPath?.trim() || "codex",
         cwd,

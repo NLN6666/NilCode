@@ -2,6 +2,7 @@ import type {
   AdvisorModelSelection,
   AdvisorProfile,
   AdvisorVerdict,
+  OutboundProxyServerSettings,
   ProviderStartOptions,
   ThreadId,
 } from "@synara/contracts";
@@ -14,6 +15,8 @@ export interface AdvisorEvaluationInput {
   readonly cwd?: string | undefined;
   /** Strictly resolved launch options belonging to modelSelection.instanceId. */
   readonly providerOptions?: ProviderStartOptions | undefined;
+  /** Synara's network proxy setting, applied to the advisor process. */
+  readonly proxy?: OutboundProxyServerSettings | undefined;
   /** User-configured review focus; cannot grant tools or override the verdict protocol. */
   readonly instructions?: string;
   /** Opt-in to isolated Git evidence or host-controlled project inspection. */

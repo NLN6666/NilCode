@@ -281,6 +281,7 @@ export const make = Effect.gen(function* () {
           modelSelection: { ...profile.modelSelection, instanceId: instance.instanceId },
           cwd: cwd ?? undefined,
           providerOptions: providerStartOptionsFromInstance(instance),
+          proxy: currentSettings.network.proxy,
           instructions: profile.instructions,
           context: profile.context,
           ...request,

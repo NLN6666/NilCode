@@ -1,4 +1,8 @@
-import type { AdvisorModelSelection, ProviderStartOptions } from "@synara/contracts";
+import type {
+  AdvisorModelSelection,
+  OutboundProxyServerSettings,
+  ProviderStartOptions,
+} from "@synara/contracts";
 import { Effect, ServiceMap } from "effect";
 
 export interface AdvisorInferenceInput {
@@ -9,6 +13,8 @@ export interface AdvisorInferenceInput {
   readonly cwd?: string | undefined;
   /** Strictly resolved launch options for modelSelection.instanceId, never another account. */
   readonly providerOptions?: ProviderStartOptions | undefined;
+  /** Synara's network proxy setting; absent leaves the inherited environment as is. */
+  readonly proxy?: OutboundProxyServerSettings | undefined;
 }
 
 export interface AdvisorInferenceShape {

@@ -338,6 +338,7 @@ export const make = Effect.gen(function* () {
           ...(input.providerOptions === undefined
             ? {}
             : { providerOptions: input.providerOptions }),
+          ...(input.proxy === undefined ? {} : { proxy: input.proxy }),
         });
       if (input.context === "workspace") {
         if (input.cwd === undefined) return null;
