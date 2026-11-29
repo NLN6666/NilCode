@@ -377,6 +377,88 @@ it("shows a portless action started in one chat to every chat of a browser-shari
   }
 });
 
+it("runs worktree setup in each chat even when the project shares its actions", async () => {
+  const script: ProjectScript = {
+    id: "setup",
+    name: "Setup",
+    command: "npm install",
+    icon: "play",
+    runOnWorktreeCreate: true,
+    port: null,
+  };
+  const project = { ...makeProject({ scripts: [script] }), browserSharing: "shared" as const };
+  useStore.setState({ projects: [project] });
+  const threads = [
+    makeThread({ id: ThreadId.makeUnsafe("thread-worktree-a"), projectId: project.id }),
+    makeThread({ id: ThreadId.makeUnsafe("thread-worktree-b"), projectId: project.id }),
+  ];
+  api.terminal.write.mockImplementation(async ({ threadId, terminalId }) => {
+    useTerminalStateStore
+      .getState()
+      .setTerminalActivity(ThreadId.makeUnsafe(threadId), terminalId!, {
+        hasRunningSubprocess: true,
+        agentState: null,
+      });
+  });
+  const results: Array<{ threadId: string } | null> = [];
+  function Setup(props: { thread: (typeof threads)[number] }) {
+    const actions = useChatProjectScripts({
+      activeThreadId: props.thread.id,
+      activeThread: props.thread,
+      activeProject: project,
+      gitCwd: project.cwd,
+      isGroupContainer: false,
+      setThreadError: vi.fn(),
+      openBrowserUrl: vi.fn(),
+    });
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          void actions
+            .runProjectScript(script, {
+              cwd: `/worktrees/${props.thread.id}`,
+              rememberAsLastInvoked: false,
+              threadScoped: true,
+            })
+            .then((result) => results.push(result))
+        }
+      >
+        {`Setup ${props.thread.id}`}
+      </button>
+    );
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      {threads.map((thread) => (
+        <Setup key={thread.id} thread={thread} />
+      ))}
+    </QueryClientProvider>,
+  );
+  try {
+    for (const thread of threads) {
+      await page.getByRole("button", { name: `Setup ${thread.id}`, exact: true }).click();
+      await expect.poll(() => results.length).toBe(threads.indexOf(thread) + 1);
+    }
+    expect(results.map((result) => result?.threadId)).toEqual(
+      threads.map((thread) =>
+        resolveProjectScriptTerminalScope({
+          isService: false,
+          projectId: project.id,
+          threadId: thread.id,
+        }),
+      ),
+    );
+    expect(api.terminal.write.mock.calls.map(([input]) => input.threadId)).toEqual(
+      results.map((result) => result?.threadId),
+    );
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
 it("opens an action's terminal directly under its own row", async () => {
   await page.viewport(1280, 800);
   const scripts: ProjectScript[] = ["Frontend", "Backend"].map((name) => ({
@@ -409,7 +491,10 @@ it("opens an action's terminal directly under its own row", async () => {
   );
   try {
     // Expand the top row; the remaining expand button is then the row listed under it.
-    await page.getByRole("button", { name: /^Expand terminal for / }).first().click();
+    await page
+      .getByRole("button", { name: /^Expand terminal for / })
+      .first()
+      .click();
     const terminal = page.getByRole("complementary", { name: "Terminal" });
     await expect.element(terminal).toBeVisible();
     const nextRow = page.getByRole("button", { name: /^Expand terminal for / });
