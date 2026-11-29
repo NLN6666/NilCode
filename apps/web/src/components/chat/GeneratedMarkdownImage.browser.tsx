@@ -433,6 +433,33 @@ it("recovers a Desktop screenshot after HTTP denial using the exact decoded file
   ).toBe(true);
 });
 
+it("previews and downloads a model-written Windows proof path through a dot-directory", async () => {
+  const proofPath = "C:\\Users\\tester\\.synara\\generated_images\\browser-proof\\proof.png";
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <ChatMarkdown text={`Verified.\n\n![Proof](${proofPath})`} cwd="D:\\project" />
+    </QueryClientProvider>,
+  );
+  await expectReady();
+  expect(createLocalFilePreviewGrant).toHaveBeenCalledOnce();
+  const grantedPath = createLocalFilePreviewGrant.mock.calls[0]![0].path;
+  // Chrome reads a bare drive path as a file URL (`C:/\Users\…`); the host
+  // normalizes the separator, so only the path after the drive must survive.
+  expect(grantedPath.replace(/^([A-Za-z]:)[\\/]+/, "$1\\")).toBe(proofPath);
+  expect(requests[0]?.searchParams.get("grant")).toBeNull();
+
+  await screen.getByRole("link", { name: "Download generated image" }).click();
+  await vi.waitFor(() => expect(downloadUrlAsBlob).toHaveBeenCalledOnce());
+  await vi.mocked(downloadUrlAsBlob).mock.results[0]?.value;
+  expect(
+    requests.some(
+      (url) =>
+        url.searchParams.get("download") === "1" &&
+        grants.get(url.searchParams.get("grant") ?? "") === grantedPath,
+    ),
+  ).toBe(true);
+});
+
 it("keeps workspace images on the HTTP-only path", async () => {
   await render(image("./workspace.png"));
   await expectReady();

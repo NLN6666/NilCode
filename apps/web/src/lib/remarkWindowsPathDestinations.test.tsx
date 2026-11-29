@@ -33,6 +33,9 @@ describe("remarkWindowsPathDestinations", () => {
     expect(render("![p](C:\\\\Users\\\\me\\\\.synara\\\\p.png)")).toContain(
       'src="C:%5CUsers%5Cme%5C.synara%5Cp.png"',
     );
+    expect(render("![x](C:\\work\\.synara\\report\\(final\\).png)")).toContain(
+      'src="C:%5Cwork%5C.synara%5Creport(final).png"',
+    );
     expect(render("![p](https://example.com/a\\_b.png)")).toContain(
       'src="https://example.com/a_b.png"',
     );

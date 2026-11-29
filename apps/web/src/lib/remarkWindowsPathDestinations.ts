@@ -2,6 +2,9 @@ import type { Image, Link, Parent, Root } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
 
 const WINDOWS_DRIVE_DESTINATION_PATTERN = /^[A-Za-z]:\\/;
+// Parentheses and angle brackets are the escapes a destination genuinely
+// needs (`report\(final\).png`); `<>` cannot occur in Windows file names.
+const DESTINATION_ESCAPE_CHARACTERS = "()<>";
 const ASCII_PUNCTUATION_PATTERN = /[!-/:-@[-`{-~]/;
 
 function findLabelEnd(source: string, labelStart: number, end: number): number {
@@ -39,7 +42,8 @@ function rawInlineDestination(source: string, node: Link | Image): string | null
 }
 
 // Doubles each lone backslash that CommonMark would read as an escape, so
-// decoding keeps it as a path separator. `\\` stays an escaped backslash.
+// decoding keeps it as a path separator. `\\` stays an escaped backslash, and
+// destination escapes such as `\(` keep their CommonMark meaning.
 function protectPathSeparators(destination: string): string {
   let result = "";
   for (let index = 0; index < destination.length; index += 1) {
@@ -51,7 +55,11 @@ function protectPathSeparators(destination: string): string {
         index += 1;
         continue;
       }
-      if (next !== undefined && ASCII_PUNCTUATION_PATTERN.test(next)) {
+      if (
+        next !== undefined &&
+        ASCII_PUNCTUATION_PATTERN.test(next) &&
+        !DESTINATION_ESCAPE_CHARACTERS.includes(next)
+      ) {
         result += "\\\\";
         continue;
       }
