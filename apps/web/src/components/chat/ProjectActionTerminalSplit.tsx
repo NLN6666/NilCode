@@ -32,10 +32,9 @@ import {
 
 const ThreadTerminalDrawer = lazy(() => import("../ThreadTerminalDrawer"));
 
-function useProjectActionTerminalScopes(
-  hostThreadId: ThreadId | null,
-  projectId: ProjectId | null,
-) {
+/** Action rows this chat shows: its own runs, and the project's runs it shares (see the scope rules). */
+function useProjectActionTerminalRows(hostThreadId: ThreadId | null, project: Project | undefined) {
+  const projectId = project?.id ?? null;
   const actionScope = resolveProjectScriptTerminalScope({
     isService: false,
     threadId: hostThreadId,

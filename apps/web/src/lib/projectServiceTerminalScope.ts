@@ -11,7 +11,7 @@
 // the same terminal. Mirrors `dockTerminalScope`: a synthetic ThreadId flows through
 // every existing `threadId` slot (store, runtime registry, server session) unchanged.
 
-import type { ProjectId, ThreadId } from "@synara/contracts";
+import type { ProjectBrowserSharing, ProjectId, ProjectScript, ThreadId } from "@synara/contracts";
 import {
   PROJECT_SERVICE_TERMINAL_SCOPE_PREFIX,
   projectActionTerminalScopeId,

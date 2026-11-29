@@ -534,6 +534,11 @@ it("keeps a worktree chat's portless actions apart from the shared checkout's ru
     await expect.poll(() => results.length).toBe(2);
     expect(results.map((result) => result?.threadId)).toEqual([
       resolveProjectScriptTerminalScope({
+        isService: true,
+        projectId: project.id,
+        threadId: local.id,
+      }),
+      resolveProjectScriptTerminalScope({
         isService: false,
         projectId: project.id,
         threadId: worktree.id,
