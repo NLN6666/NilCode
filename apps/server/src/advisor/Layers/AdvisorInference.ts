@@ -64,6 +64,12 @@ class AdvisorInferenceError extends Error {
   }
 }
 
+/** The failure stage, safe to log: a fixed enum, never provider output. */
+function failureReason(cause: Cause.Cause<unknown>): FailureReason | "unknown" {
+  const error = Cause.squash(cause);
+  return error instanceof AdvisorInferenceError ? error.reason : "unknown";
+}
+
 function readEffort(selection: AdvisorModelSelection): string | undefined {
   const effort = getModelSelectionStringOptionValue(
     selection,
@@ -611,6 +617,7 @@ export const make = Effect.gen(function* () {
             ? Effect.interrupt
             : Effect.logWarning("advisor inference failed", {
                 provider: input.modelSelection.provider,
+                reason: failureReason(cause),
               }).pipe(Effect.as(null)),
         ),
       );

@@ -4,9 +4,10 @@
 //
 // The note is deliberately not a user bubble and not a work-log row. It is a
 // third voice in the conversation: something said *about* the work by a model
-// that never touched it. A left rail coloured by severity is what separates it
-// at a glance from the agent's own output, and the channel line is what keeps
-// "the advisor said this" honest about whether the agent ever heard it.
+// that never touched it. A nit keeps a quiet left rail; a concern or blocker is
+// framed in a severity-tinted box so the notes that can stop or redirect a turn
+// stand out while scrolling. The channel line is what keeps "the advisor said
+// this" honest about whether the agent ever heard it.
 
 import type { CSSProperties } from "react";
 
@@ -15,12 +16,11 @@ import { useTranslation } from "~/i18n";
 import type { WorkLogAdvisorNote } from "../../workLog";
 import { cn } from "~/lib/utils";
 
-// Severity is the whole point of the rail: a nit must not read as urgently as
+// Severity is the whole point of the frame: a nit must not read as urgently as
 // something that stopped the turn.
-const RAIL_CLASS_BY_SEVERITY = {
-  nit: "bg-border",
-  concern: "bg-amber-500/70",
-  blocker: "bg-destructive/70",
+const BOX_CLASS_BY_SEVERITY = {
+  concern: "border-amber-500/35 bg-amber-500/6",
+  blocker: "border-destructive/35 bg-destructive/6",
 } as const;
 
 const SEVERITY_TEXT_CLASS = {
@@ -41,12 +41,17 @@ export function AdvisorNoteCard({
   const { t } = useTranslation();
 
   return (
-    <div className="flex min-w-0 gap-3">
-      <div
-        aria-hidden="true"
-        className={cn("w-0.5 shrink-0 rounded-full", RAIL_CLASS_BY_SEVERITY[note.severity])}
-      />
-      <div className="min-w-0 flex-1 py-0.5">
+    <div
+      className={cn(
+        "flex min-w-0 gap-3",
+        note.severity !== "nit" &&
+          cn("rounded-lg border px-3 py-2", BOX_CLASS_BY_SEVERITY[note.severity]),
+      )}
+    >
+      {note.severity === "nit" ? (
+        <div aria-hidden="true" className="w-0.5 shrink-0 rounded-full bg-border" />
+      ) : null}
+      <div className={cn("min-w-0 flex-1", note.severity === "nit" && "py-0.5")}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-xs tracking-[0.01em]">
           <span className="inline-flex items-center gap-1.5 text-muted-foreground/80">
             <EyeIcon className="size-3 shrink-0" />
