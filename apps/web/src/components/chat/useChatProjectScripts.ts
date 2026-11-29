@@ -105,16 +105,19 @@ export function useChatProjectScripts({
       if (!api || !activeThreadId || !activeProject || !activeThread) return null;
       const terminalThreadId = resolveProjectScriptTerminalScope({
         isService: script.port != null,
-        sharedAcrossProject,
+        sharedAcrossProject: sharedAcrossProject && options?.threadScoped !== true,
         projectId: activeProjectId,
         threadId: activeThreadId,
       });
       if (terminalThreadId === null) return null;
       const terminalStore = useTerminalStateStore.getState();
       const launchKey = `${terminalThreadId}\0${script.id}`;
+      // A chat-scoped run only collides with its own chat; a project run also with older chat runs.
+      const duplicateScopeIds =
+        terminalThreadId === actionScopeId ? [terminalThreadId] : scriptScopeIds;
       if (
         pendingScriptLaunches.has(launchKey) ||
-        scriptScopeIds.some((scopeId) => {
+        duplicateScopeIds.some((scopeId) => {
           const state = selectThreadTerminalState(terminalStore.terminalStateByThreadId, scopeId);
           return state.runningTerminalIds.some(
             (id) => state.projectScriptIdsByTerminalId[id] === script.id,
@@ -193,6 +196,7 @@ export function useChatProjectScripts({
       activeThread,
       activeThreadId,
       activeProjectId,
+      actionScopeId,
       gitCwd,
       isGroupContainer,
       scriptScopeIds,

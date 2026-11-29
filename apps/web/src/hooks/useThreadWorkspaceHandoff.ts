@@ -110,6 +110,7 @@ export function useThreadWorkspaceHandoff(input: {
                 cwd: worktreePath,
                 worktreePath,
                 rememberAsLastInvoked: false,
+                threadScoped: true,
               });
             }
           }
