@@ -375,6 +375,45 @@ describe("AdvisorInference", () => {
     expect(runtime.teardown).toHaveBeenCalledTimes(1);
   });
 
+  it("logs a Codex turn error as whitelisted labels without its provider text", async () => {
+    const erroringChild = (codexErrorInfo: unknown) =>
+      fakeChild((request, child) => {
+        if (request.method === "initialize") {
+          child.send({ id: request.id, result: { userAgent: "codex_cli_rs/0.125.0 (test)" } });
+        } else if (request.method === "thread/start") {
+          child.send({ id: request.id, result: { thread: { id: "advisor-thread" } } });
+        } else if (request.method === "turn/start") {
+          child.send({
+            method: "turn/started",
+            params: { threadId: "advisor-thread", turn: { id: "advisor-turn" } },
+          });
+          child.send({
+            method: "error",
+            params: {
+              threadId: "advisor-thread",
+              turnId: "advisor-turn",
+              willRetry: false,
+              error: { message: "private-provider-text", codexErrorInfo },
+            },
+          });
+          child.send({ id: request.id, result: { turn: { id: "advisor-turn" } } });
+        }
+      });
+
+    selectedChild = erroringChild({ httpConnectionFailed: { httpStatusCode: 401 } });
+    expect(await run()).toBeNull();
+    selectedChild = erroringChild("private-unknown-variant");
+    expect(await run()).toBeNull();
+
+    const failures = logs.filter((line) => line.includes("advisor inference failed"));
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain('"detail":"error-notification"');
+    expect(failures[0]).toContain('"codexError":"httpConnectionFailed"');
+    expect(failures[0]).toContain('"httpStatus":401');
+    expect(failures[1]).toContain('"codexError":"unrecognized"');
+    expect(logs.join("\n")).not.toMatch(/private-provider-text|private-unknown-variant/);
+  });
+
   it("bounds the total app-server transport before accepting a reply", async () => {
     selectedChild = fakeChild((request, child) => {
       if (request.method === "initialize") {

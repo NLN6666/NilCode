@@ -34,6 +34,7 @@ import {
   isCodexCliVersionSupported,
   parseCodexCliVersion,
 } from "../../provider/codexCliVersion.ts";
+import { codexErrorCode, codexErrorHttpStatus } from "../../provider/usageLimit.ts";
 import { withoutProviderCredentialEnvironment } from "../../providerChildEnvironment.ts";
 import { providerProcessPriorityEnabled } from "../../providerProcessPriority.ts";
 import {
@@ -78,10 +79,45 @@ type FailureDetail =
   | "process-ended"
   | "nonzero-exit-or-empty";
 
+// Codex's structured CodexErrorInfo variants. codexErrorCode returns whatever
+// string the provider sent, so only these names are ever logged.
+const KNOWN_CODEX_ERRORS = [
+  "contextWindowExceeded",
+  "usageLimitExceeded",
+  "rateLimitExceeded",
+  "server_overloaded",
+  "httpConnectionFailed",
+  "responseStreamConnectionFailed",
+  "responseStreamDisconnected",
+  "responseTooManyFailedAttempts",
+  "internalServerError",
+  "unauthorized",
+  "badRequest",
+  "sandboxError",
+  "threadRollbackFailed",
+  "other",
+] as const;
+
+interface CodexErrorEvidence {
+  readonly codexError: (typeof KNOWN_CODEX_ERRORS)[number] | "unrecognized" | "absent";
+  readonly httpStatus?: number;
+}
+
+function classifyCodexError(error: unknown): CodexErrorEvidence {
+  const code = codexErrorCode(error);
+  const codexError =
+    code === undefined
+      ? "absent"
+      : (KNOWN_CODEX_ERRORS.find((known) => known === code) ?? "unrecognized");
+  const httpStatus = codexErrorHttpStatus(error);
+  return httpStatus === undefined ? { codexError } : { codexError, httpStatus };
+}
+
 class AdvisorInferenceError extends Error {
   constructor(
     readonly reason: FailureReason,
     readonly detail?: FailureDetail,
+    readonly codexError?: CodexErrorEvidence,
   ) {
     // Never incorporate provider output, prompts, account paths, or credentials.
     super(`Advisor inference failed (${reason}).`);
@@ -92,10 +128,14 @@ class AdvisorInferenceError extends Error {
 function failureLabels(cause: Cause.Cause<unknown>): {
   readonly reason: FailureReason | "unknown";
   readonly detail?: FailureDetail;
-} {
+} & Partial<CodexErrorEvidence> {
   const error = Cause.squash(cause);
   if (!(error instanceof AdvisorInferenceError)) return { reason: "unknown" };
-  return error.detail ? { reason: error.reason, detail: error.detail } : { reason: error.reason };
+  return {
+    reason: error.reason,
+    ...(error.detail ? { detail: error.detail } : {}),
+    ...error.codexError,
+  };
 }
 
 function readEffort(selection: AdvisorModelSelection): string | undefined {
@@ -227,10 +267,10 @@ async function runCodex(
   });
   // A transport can fail while initialize/thread/start is still being awaited.
   void completion.catch(() => {});
-  const fail = (reason: FailureReason, detail?: FailureDetail) => {
+  const fail = (reason: FailureReason, detail?: FailureDetail, codexError?: CodexErrorEvidence) => {
     if (!active) return;
     active = false;
-    const error = new AdvisorInferenceError(reason, detail);
+    const error = new AdvisorInferenceError(reason, detail, codexError);
     failure = error;
     requests.rejectAll(error);
     writer.close(error);
@@ -314,7 +354,7 @@ async function runCodex(
           messages.set(params.itemId, text);
         } else if (message.method === "turn/completed") {
           if (turn?.status !== "completed") {
-            fail("provider", "turn-not-completed");
+            fail("provider", "turn-not-completed", classifyCodexError(turn?.error));
             return;
           }
           const reply = [...messages.values()].at(-1)?.trim();
@@ -327,7 +367,7 @@ async function runCodex(
           fail("provider", "turn-aborted");
           return;
         } else if (message.method === "error" && params.willRetry !== true) {
-          fail("provider", "error-notification");
+          fail("provider", "error-notification", classifyCodexError(params.error));
           return;
         }
       }
