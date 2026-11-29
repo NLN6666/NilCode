@@ -24,6 +24,7 @@ import { matchWikiLinkAt, remarkWikiLinks } from "../lib/remarkWikiLinks";
 import { remarkGithubAlerts, type GithubAlertKind } from "../lib/remarkGithubAlerts";
 import { remarkHtmlBreaks } from "../lib/remarkHtmlBreaks";
 import { MARKDOWN_IMAGE_ROW_CLASS_NAME, remarkImageRows } from "../lib/remarkImageRows";
+import { remarkWindowsPathDestinations } from "../lib/remarkWindowsPathDestinations";
 import React, {
   Children,
   createContext,
@@ -496,6 +497,7 @@ if (import.meta.env.MODE === "test") {
 
 const BASE_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [
   remarkGfm,
+  remarkWindowsPathDestinations,
   remarkGithubAlerts,
   remarkHtmlBreaks,
   remarkImageRows,
@@ -2360,6 +2362,7 @@ function ChatMarkdown({
         ? [
             remarkGfm,
             activeMathPlugin.remarkMath,
+            remarkWindowsPathDestinations,
             remarkGithubAlerts,
             remarkHtmlBreaks,
             remarkImageRows,
