@@ -21,7 +21,7 @@ import { resolveProjectScriptTerminalScope } from "~/lib/projectServiceTerminalS
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { useStore } from "~/store";
-import { makeProject, makeThread } from "~/storeTestFixtures";
+import { makeProject, makeState, makeThread } from "~/storeTestFixtures";
 import { useTerminalStateStore } from "~/terminalStateStore";
 import ProjectScriptsControl from "../ProjectScriptsControl";
 import { terminalRuntimeRegistry } from "../terminal/terminalRuntimeRegistry";
@@ -453,6 +453,92 @@ it("runs worktree setup in each chat even when the project shares its actions", 
     expect(api.terminal.write.mock.calls.map(([input]) => input.threadId)).toEqual(
       results.map((result) => result?.threadId),
     );
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("keeps a worktree chat's portless actions apart from the shared checkout's runs", async () => {
+  const script: ProjectScript = {
+    id: "build",
+    name: "Build",
+    command: "npm run build",
+    icon: "play",
+    runOnWorktreeCreate: false,
+    port: null,
+  };
+  const project = { ...makeProject({ scripts: [script] }), browserSharing: "shared" as const };
+  const local = makeThread({ id: ThreadId.makeUnsafe("thread-local"), projectId: project.id });
+  const worktree = makeThread({
+    id: ThreadId.makeUnsafe("thread-worktree"),
+    projectId: project.id,
+    worktreePath: "/worktrees/b",
+  });
+  useStore.setState({ ...makeState(worktree), projects: [project] });
+  api.terminal.write.mockImplementation(async ({ threadId, terminalId }) => {
+    useTerminalStateStore
+      .getState()
+      .setTerminalActivity(ThreadId.makeUnsafe(threadId), terminalId!, {
+        hasRunningSubprocess: true,
+        agentState: null,
+      });
+  });
+  const results: Array<{ threadId: string } | null> = [];
+  const running: Record<string, boolean> = {};
+  function Chat(props: { thread: typeof local }) {
+    const actions = useChatProjectScripts({
+      activeThreadId: props.thread.id,
+      activeThread: props.thread,
+      activeProject: project,
+      gitCwd: props.thread.worktreePath ?? project.cwd,
+      isGroupContainer: false,
+      setThreadError: vi.fn(),
+      openBrowserUrl: vi.fn(),
+    });
+    running[props.thread.id] = actions.runningProjectScriptIds.has(script.id);
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          void actions
+            .runProjectScript(script, { rememberAsLastInvoked: false })
+            .then((result) => results.push(result))
+        }
+      >
+        {`Build ${props.thread.id}`}
+      </button>
+    );
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <Chat thread={local} />
+      <Chat thread={worktree} />
+      <div className="flex h-[300px]">
+        <ProjectActionTerminalSplit hostThreadId={worktree.id} projectId={project.id} isVisible>
+          <div />
+        </ProjectActionTerminalSplit>
+      </div>
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: `Build ${local.id}`, exact: true }).click();
+    await expect.poll(() => running[local.id]).toBe(true);
+    expect(running[worktree.id]).toBe(false);
+    await expect
+      .element(page.getByRole("button", { name: "Expand terminal for Build", exact: true }))
+      .not.toBeInTheDocument();
+
+    await page.getByRole("button", { name: `Build ${worktree.id}`, exact: true }).click();
+    await expect.poll(() => results.length).toBe(2);
+    expect(results.map((result) => result?.threadId)).toEqual([
+      resolveProjectScriptTerminalScope({
+        isService: false,
+        projectId: project.id,
+        threadId: worktree.id,
+      }),
+    ]);
   } finally {
     await view.unmount();
     client.clear();

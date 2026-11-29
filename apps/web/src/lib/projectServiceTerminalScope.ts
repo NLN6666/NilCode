@@ -22,6 +22,29 @@ export function projectServiceTerminalThreadId(projectId: ProjectId): ThreadId {
 }
 
 /**
+ * Whether a chat shares the project's portless actions: only when the project shares its browser
+ * and the chat works in the project's own checkout. A worktree chat runs builds and tests in its
+ * own directory, so another chat's run of the same action is not its run.
+ */
+export function sharesProjectActions(input: {
+  browserSharing: ProjectBrowserSharing | undefined;
+  worktreePath: string | null | undefined;
+}): boolean {
+  return input.browserSharing === "shared" && !input.worktreePath;
+}
+
+/**
+ * Whether a run recorded in the project scope belongs to a chat's view. A service always does; a
+ * portless run got there through sharing, so it shows only in chats that share actions.
+ */
+export function isProjectScopeRunVisible(
+  script: ProjectScript | undefined,
+  sharesActions: boolean,
+): boolean {
+  return sharesActions || script === undefined || script.port != null;
+}
+
+/**
  * Which terminal scope a project action runs in — the single source of this rule, shared by
  * the runner (start), the action buttons (status + stop), and the Dock footer (display), so
  * they can never disagree about where a service lives.
@@ -29,9 +52,9 @@ export function projectServiceTerminalThreadId(projectId: ProjectId): ThreadId {
  * A service runs project-wide; a test or build run belongs to the chat that asked for it. A
  * projectless chat has nowhere shared to put anything, so it keeps its own scope.
  *
- * A project that shares one browser across its chats shares its actions too: the preview the
- * browser shows is fed by whatever action started it, so every chat must see and stop the same
- * run even when the action declares no port.
+ * A project that shares one browser across its chats shares its actions too, among the chats on
+ * its own checkout (`sharesProjectActions`): the preview the browser shows is fed by whatever
+ * action started it, so those chats must see and stop the same run even without a port.
  *
  * Precedence: a service is always project-wide, since its port is a project singleton. Browser
  * sharing widens only portless runs, and never a worktree setup run — that prepares one chat's

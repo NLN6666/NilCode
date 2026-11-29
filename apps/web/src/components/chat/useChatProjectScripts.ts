@@ -10,7 +10,11 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useProjectScriptPreview } from "~/hooks/useProjectScriptPreview";
 import { persistProjectLaunchConfig } from "~/lib/launchConfigReactQuery";
 import { abortProjectPreview } from "~/lib/projectPreviewLauncher";
-import { resolveProjectScriptTerminalScope } from "~/lib/projectServiceTerminalScope";
+import {
+  isProjectScopeRunVisible,
+  resolveProjectScriptTerminalScope,
+  sharesProjectActions,
+} from "~/lib/projectServiceTerminalScope";
 import { decodeProjectScriptKeybindingRule } from "~/lib/projectScriptKeybindings";
 import { serverLocalServersQueryOptions, serverQueryKeys } from "~/lib/serverReactQuery";
 import { newCommandId } from "~/lib/utils";
@@ -86,14 +90,21 @@ export function useChatProjectScripts({
     projectId: activeProjectId,
     threadId: activeThreadId,
   });
-  const sharedAcrossProject = activeProject?.browserSharing === "shared";
-  // Reads cover both scopes: runs started before the project began sharing stay in the chat's.
-  const scriptScopeIds = useMemo(
-    () =>
-      [...new Set([serviceScopeId, actionScopeId])].filter(
-        (scopeId): scopeId is ThreadId => scopeId !== null,
-      ),
-    [actionScopeId, serviceScopeId],
+  const sharedAcrossProject = sharesProjectActions({
+    browserSharing: activeProject?.browserSharing,
+    worktreePath: activeThread?.worktreePath,
+  });
+  // Every scope this chat sees a script's runs in. The chat's own scope stays in the list
+  // because runs started before the project began sharing still live there.
+  const scopeIdsForScript = useCallback(
+    (script: ProjectScript) =>
+      [
+        ...new Set([
+          isProjectScopeRunVisible(script, sharedAcrossProject) ? serviceScopeId : null,
+          actionScopeId,
+        ]),
+      ].filter((scopeId): scopeId is ThreadId => scopeId !== null),
+    [actionScopeId, serviceScopeId, sharedAcrossProject],
   );
 
   const runProjectScript = useCallback(
@@ -115,7 +126,7 @@ export function useChatProjectScripts({
       const launchKey = `${terminalThreadId}\0${script.id}`;
       // A chat-scoped run only collides with its own chat; a project run also with older chat runs.
       const duplicateScopeIds =
-        terminalThreadId === actionScopeId ? [terminalThreadId] : scriptScopeIds;
+        terminalThreadId === actionScopeId ? [terminalThreadId] : scopeIdsForScript(script);
       if (
         pendingScriptLaunches.has(launchKey) ||
         duplicateScopeIds.some((scopeId) => {
@@ -200,7 +211,7 @@ export function useChatProjectScripts({
       actionScopeId,
       gitCwd,
       isGroupContainer,
-      scriptScopeIds,
+      scopeIdsForScript,
       setThreadError,
       setLastInvokedScriptByProjectId,
       sharedAcrossProject,
@@ -215,10 +226,14 @@ export function useChatProjectScripts({
   const actionTerminalState = useTerminalStateStore((state) =>
     actionScopeId === null ? undefined : state.terminalStateByThreadId[actionScopeId],
   );
-  const terminalRunningProjectScriptIds = useMemo(
-    () => selectRunningProjectScriptIds(actionTerminalState, serviceTerminalState),
-    [actionTerminalState, serviceTerminalState],
-  );
+  const terminalRunningProjectScriptIds = useMemo(() => {
+    const running = new Set(selectRunningProjectScriptIds(actionTerminalState));
+    for (const scriptId of selectRunningProjectScriptIds(serviceTerminalState)) {
+      const script = activeProjectScripts?.find((candidate) => candidate.id === scriptId);
+      if (isProjectScopeRunVisible(script, sharedAcrossProject)) running.add(scriptId);
+    }
+    return running;
+  }, [actionTerminalState, activeProjectScripts, serviceTerminalState, sharedAcrossProject]);
   const launchedProjectScriptIds = useMemo(
     () =>
       new Set(
@@ -255,6 +270,7 @@ export function useChatProjectScripts({
     async (script: ProjectScript) => {
       const api = readNativeApi();
       const port = script.port;
+      const scriptScopeIds = scopeIdsForScript(script);
       if (!api || !activeThreadId || scriptScopeIds.length === 0) return;
       if (port != null && activeProjectId) abortProjectPreview(activeProjectId);
       const terminalStateByThreadId = useTerminalStateStore.getState().terminalStateByThreadId;
@@ -309,7 +325,7 @@ export function useChatProjectScripts({
       launchedProjectScriptIds,
       projectLocalServers,
       queryClient,
-      scriptScopeIds,
+      scopeIdsForScript,
       setThreadError,
     ],
   );

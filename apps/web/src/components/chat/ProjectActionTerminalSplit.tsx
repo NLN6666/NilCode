@@ -6,11 +6,16 @@ import { useTranslation } from "~/i18n";
 import { SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { DISCLOSURE_HEIGHT_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { TerminalIcon, XIcon } from "~/lib/icons";
-import { resolveProjectScriptTerminalScope } from "~/lib/projectServiceTerminalScope";
+import {
+  isProjectScopeRunVisible,
+  resolveProjectScriptTerminalScope,
+  sharesProjectActions,
+} from "~/lib/projectServiceTerminalScope";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { createProjectSelector } from "~/storeSelectors";
+import type { Project } from "~/types";
 import { useTerminalStateStore, type ThreadTerminalState } from "~/terminalStateStore";
 import {
   closeProjectScriptTerminal,
@@ -47,19 +52,30 @@ function useProjectActionTerminalScopes(
   const serviceState = useTerminalStateStore((state) =>
     serviceScope === null ? undefined : state.terminalStateByThreadId[serviceScope],
   );
-  return { actionScope, actionState, serviceScope, serviceState };
-}
-
-function hasActions(state: ThreadTerminalState | undefined) {
-  return state !== undefined && Object.keys(state.projectScriptIdsByTerminalId).length > 0;
+  const worktreePath = useStore((state) =>
+    hostThreadId === null ? null : (state.threadShellById?.[hostThreadId]?.worktreePath ?? null),
+  );
+  const sharesActions = sharesProjectActions({
+    browserSharing: project?.browserSharing,
+    worktreePath,
+  });
+  return [
+    ...terminalRows(serviceScope, serviceState).filter((row) =>
+      isProjectScopeRunVisible(
+        project?.scripts.find((script) => script.id === row.scriptId),
+        sharesActions,
+      ),
+    ),
+    ...(serviceScope === actionScope ? [] : terminalRows(actionScope, actionState)),
+  ];
 }
 
 export function useHasProjectActionTerminals(
   hostThreadId: ThreadId | null,
   projectId: ProjectId | null,
 ) {
-  const { actionState, serviceState } = useProjectActionTerminalScopes(hostThreadId, projectId);
-  return hasActions(actionState) || hasActions(serviceState);
+  const project = useStore(useMemo(() => createProjectSelector(projectId), [projectId]));
+  return useProjectActionTerminalRows(hostThreadId, project).length > 0;
 }
 
 function terminalRows(threadId: ThreadId | null, state: ThreadTerminalState | undefined) {
@@ -85,17 +101,10 @@ export function ProjectActionTerminalSplit(props: {
   const project = useStore(
     useMemo(() => createProjectSelector(props.projectId), [props.projectId]),
   );
-  const { actionScope, actionState, serviceScope, serviceState } = useProjectActionTerminalScopes(
-    props.hostThreadId,
-    props.projectId,
-  );
+  const rows = useProjectActionTerminalRows(props.hostThreadId, project);
   const composerTarget = useTerminalContextComposerTarget(
     props.paneScopeId ?? SINGLE_CHAT_PANE_SCOPE_ID,
   );
-  const rows = [
-    ...terminalRows(serviceScope, serviceState),
-    ...(serviceScope === actionScope ? [] : terminalRows(actionScope, actionState)),
-  ];
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // The terminal opens directly under its own row and stays there while it collapses.
   const [anchorId, setAnchorId] = useState<string | null>(null);
