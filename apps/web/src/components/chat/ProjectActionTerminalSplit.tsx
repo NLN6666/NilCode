@@ -97,7 +97,11 @@ export function ProjectActionTerminalSplit(props: {
     ...(serviceScope === actionScope ? [] : terminalRows(actionScope, actionState)),
   ];
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // The terminal opens directly under its own row and stays there while it collapses.
+  const [anchorId, setAnchorId] = useState<string | null>(null);
   const expanded = rows.find((row) => row.id === expandedId);
+  const anchorIndex = rows.findIndex((row) => row.id === anchorId);
+  const splitIndex = anchorIndex === -1 ? rows.length : anchorIndex + 1;
   const hasRows = rows.length > 0;
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -117,6 +121,66 @@ export function ProjectActionTerminalSplit(props: {
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasRows, props.isVisible]);
+
+  const renderRows = (group: typeof rows) =>
+    group.length === 0 ? null : (
+      <div className="max-h-28 shrink-0 overflow-y-auto">
+        {group.map((row) => {
+          const name =
+            project?.scripts.find((script) => script.id === row.scriptId)?.name ??
+            row.state.terminalLabelsById[row.id] ??
+            t("chat:terminal");
+          const open = row.id === expandedId;
+          const toggleLabel = open
+            ? t("chat:projectActionTerminal_collapse", { value0: name })
+            : t("chat:projectActionTerminal_expand", { value0: name });
+          return (
+            <div key={row.id} className="flex h-7 items-center px-1">
+              <button
+                type="button"
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-1 text-ui-xs text-muted-foreground transition-colors hover:text-foreground"
+                aria-expanded={open}
+                aria-label={toggleLabel}
+                title={toggleLabel}
+                onClick={() => {
+                  if (open) {
+                    setExpandedId(null);
+                    return;
+                  }
+                  setExpandedId(row.id);
+                  setAnchorId(row.id);
+                }}
+              >
+                <DisclosureChevron open={open} />
+                <TerminalIcon className="size-3.5 shrink-0" />
+                <span className="truncate">{name}</span>
+                {row.running ? (
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+                ) : null}
+              </button>
+              <IconButton
+                label={t("workspace:closeTerminal")}
+                title={t("workspace:closeTerminal")}
+                onClick={() => {
+                  void closeProjectScriptTerminal(readNativeApi(), row.threadId, row.id).catch(
+                    (error: unknown) => {
+                      toastManager.add({
+                        type: "error",
+                        title: t("chat:unableToCloseTerminal"),
+                        description:
+                          error instanceof Error ? error.message : t("common:pleaseTryAgain"),
+                      });
+                    },
+                  );
+                }}
+              >
+                <XIcon className="size-3.5" />
+              </IconButton>
+            </div>
+          );
+        })}
+      </div>
+    );
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -153,55 +217,7 @@ export function ProjectActionTerminalSplit(props: {
               }}
             />
           ) : null}
-          <div className="max-h-28 overflow-y-auto">
-            {rows.map((row) => {
-              const name =
-                project?.scripts.find((script) => script.id === row.scriptId)?.name ??
-                row.state.terminalLabelsById[row.id] ??
-                t("chat:terminal");
-              const open = row.id === expandedId;
-              const toggleLabel = open
-                ? t("chat:projectActionTerminal_collapse", { value0: name })
-                : t("chat:projectActionTerminal_expand", { value0: name });
-              return (
-                <div key={row.id} className="flex h-7 items-center px-1">
-                  <button
-                    type="button"
-                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-1 text-ui-xs text-muted-foreground transition-colors hover:text-foreground"
-                    aria-expanded={open}
-                    aria-label={toggleLabel}
-                    title={toggleLabel}
-                    onClick={() => setExpandedId(open ? null : row.id)}
-                  >
-                    <DisclosureChevron open={open} />
-                    <TerminalIcon className="size-3.5 shrink-0" />
-                    <span className="truncate">{name}</span>
-                    {row.running ? (
-                      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
-                    ) : null}
-                  </button>
-                  <IconButton
-                    label={t("workspace:closeTerminal")}
-                    title={t("workspace:closeTerminal")}
-                    onClick={() => {
-                      void closeProjectScriptTerminal(readNativeApi(), row.threadId, row.id).catch(
-                        (error: unknown) => {
-                          toastManager.add({
-                            type: "error",
-                            title: t("chat:unableToCloseTerminal"),
-                            description:
-                              error instanceof Error ? error.message : t("common:pleaseTryAgain"),
-                          });
-                        },
-                      );
-                    }}
-                  >
-                    <XIcon className="size-3.5" />
-                  </IconButton>
-                </div>
-              );
-            })}
-          </div>
+          {renderRows(rows.slice(0, splitIndex))}
           <div
             className={cn("w-full shrink-0", DISCLOSURE_HEIGHT_MOTION_CLASS)}
             style={{ height: expanded ? resolvedTerminalHeight : 0 }}
@@ -235,6 +251,7 @@ export function ProjectActionTerminalSplit(props: {
               </Suspense>
             ) : null}
           </div>
+          {renderRows(rows.slice(splitIndex))}
         </div>
       ) : null}
     </div>

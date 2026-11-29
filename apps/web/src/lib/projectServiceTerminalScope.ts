@@ -28,13 +28,18 @@ export function projectServiceTerminalThreadId(projectId: ProjectId): ThreadId {
  *
  * A service runs project-wide; a test or build run belongs to the chat that asked for it. A
  * projectless chat has nowhere shared to put anything, so it keeps its own scope.
+ *
+ * A project that shares one browser across its chats shares its actions too: the preview the
+ * browser shows is fed by whatever action started it, so every chat must see and stop the same
+ * run even when the action declares no port.
  */
 export function resolveProjectScriptTerminalScope(input: {
   isService: boolean;
+  sharedAcrossProject?: boolean;
   projectId: ProjectId | null;
   threadId: ThreadId | null;
 }): ThreadId | null {
-  if (input.isService && input.projectId !== null) {
+  if ((input.isService || input.sharedAcrossProject === true) && input.projectId !== null) {
     return projectServiceTerminalThreadId(input.projectId);
   }
   return input.threadId === null

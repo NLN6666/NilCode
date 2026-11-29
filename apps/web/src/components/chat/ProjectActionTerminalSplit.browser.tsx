@@ -1,13 +1,14 @@
 import "../../index.css";
 
-import type {
-  ProjectScript,
-  ServerListLocalServersResult,
-  ServerStopLocalServerInput,
-  ServerStopLocalServerResult,
-  TerminalCloseInput,
-  TerminalOpenInput,
-  TerminalWriteInput,
+import {
+  ThreadId,
+  type ProjectScript,
+  type ServerListLocalServersResult,
+  type ServerStopLocalServerInput,
+  type ServerStopLocalServerResult,
+  type TerminalCloseInput,
+  type TerminalOpenInput,
+  type TerminalWriteInput,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -320,3 +321,107 @@ it.each([
     }
   },
 );
+
+it("shows a portless action started in one chat to every chat of a browser-sharing project", async () => {
+  await page.viewport(1280, 800);
+  const script: ProjectScript = {
+    id: "frontend",
+    name: "Frontend",
+    command: "npm run dev",
+    icon: "play",
+    runOnWorktreeCreate: false,
+    port: null,
+  };
+  const project = { ...makeProject({ scripts: [script] }), browserSharing: "shared" as const };
+  useStore.setState({ projects: [project] });
+  const starter = makeThread({ projectId: project.id });
+  const sibling = makeThread({ id: ThreadId.makeUnsafe("thread-sibling"), projectId: project.id });
+  function Starter() {
+    const actions = useChatProjectScripts({
+      activeThreadId: starter.id,
+      activeThread: starter,
+      activeProject: project,
+      gitCwd: project.cwd,
+      isGroupContainer: false,
+      setThreadError: vi.fn(),
+      openBrowserUrl: vi.fn(),
+    });
+    return (
+      <button
+        type="button"
+        onClick={() => void actions.runProjectScript(script, { rememberAsLastInvoked: false })}
+      >
+        Start
+      </button>
+    );
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <Starter />
+      <div className="flex h-[400px]">
+        <ProjectActionTerminalSplit hostThreadId={sibling.id} projectId={project.id} isVisible>
+          <div />
+        </ProjectActionTerminalSplit>
+      </div>
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Expand terminal for Frontend", exact: true }))
+      .toBeVisible();
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("opens an action's terminal directly under its own row", async () => {
+  await page.viewport(1280, 800);
+  const scripts: ProjectScript[] = ["Frontend", "Backend"].map((name) => ({
+    id: name.toLowerCase(),
+    name,
+    command: name,
+    icon: "play",
+    runOnWorktreeCreate: false,
+    port: 5000,
+  }));
+  const project = makeProject({ scripts });
+  useStore.setState({ projects: [project] });
+  const thread = makeThread({ projectId: project.id });
+  const scopeId = resolveProjectScriptTerminalScope({
+    isService: true,
+    projectId: project.id,
+    threadId: thread.id,
+  })!;
+  for (const script of scripts) {
+    useTerminalStateStore
+      .getState()
+      .registerProjectScriptTerminal(scopeId, `term-${script.id}`, script.id, script.name);
+  }
+  const view = await render(
+    <div className="flex h-[600px]">
+      <ProjectActionTerminalSplit hostThreadId={thread.id} projectId={project.id} isVisible>
+        <div />
+      </ProjectActionTerminalSplit>
+    </div>,
+  );
+  try {
+    // Expand the top row; the remaining expand button is then the row listed under it.
+    await page.getByRole("button", { name: /^Expand terminal for / }).first().click();
+    const terminal = page.getByRole("complementary", { name: "Terminal" });
+    await expect.element(terminal).toBeVisible();
+    const nextRow = page.getByRole("button", { name: /^Expand terminal for / });
+    // The height transition clips the terminal until it settles, so wait for the final layout.
+    await expect
+      .poll(
+        () =>
+          nextRow.element().getBoundingClientRect().top -
+          terminal.element().getBoundingClientRect().bottom,
+      )
+      .toBeGreaterThanOrEqual(0);
+  } finally {
+    await view.unmount();
+  }
+});

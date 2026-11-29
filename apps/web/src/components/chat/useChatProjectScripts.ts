@@ -86,6 +86,15 @@ export function useChatProjectScripts({
     projectId: activeProjectId,
     threadId: activeThreadId,
   });
+  const sharedAcrossProject = activeProject?.browserSharing === "shared";
+  // Reads cover both scopes: runs started before the project began sharing stay in the chat's.
+  const scriptScopeIds = useMemo(
+    () =>
+      [...new Set([serviceScopeId, actionScopeId])].filter(
+        (scopeId): scopeId is ThreadId => scopeId !== null,
+      ),
+    [actionScopeId, serviceScopeId],
+  );
 
   const runProjectScript = useCallback(
     async (
@@ -94,19 +103,23 @@ export function useChatProjectScripts({
     ): Promise<ProjectScriptRunResult | null> => {
       const api = readNativeApi();
       if (!api || !activeThreadId || !activeProject || !activeThread) return null;
-      const terminalThreadId = script.port != null ? serviceScopeId : actionScopeId;
+      const terminalThreadId = resolveProjectScriptTerminalScope({
+        isService: script.port != null,
+        sharedAcrossProject,
+        projectId: activeProjectId,
+        threadId: activeThreadId,
+      });
       if (terminalThreadId === null) return null;
       const terminalStore = useTerminalStateStore.getState();
-      const terminalState = selectThreadTerminalState(
-        terminalStore.terminalStateByThreadId,
-        terminalThreadId,
-      );
       const launchKey = `${terminalThreadId}\0${script.id}`;
       if (
         pendingScriptLaunches.has(launchKey) ||
-        terminalState.runningTerminalIds.some(
-          (id) => terminalState.projectScriptIdsByTerminalId[id] === script.id,
-        )
+        scriptScopeIds.some((scopeId) => {
+          const state = selectThreadTerminalState(terminalStore.terminalStateByThreadId, scopeId);
+          return state.runningTerminalIds.some(
+            (id) => state.projectScriptIdsByTerminalId[id] === script.id,
+          );
+        })
       ) {
         return null;
       }
@@ -179,12 +192,13 @@ export function useChatProjectScripts({
       activeProject,
       activeThread,
       activeThreadId,
-      actionScopeId,
+      activeProjectId,
       gitCwd,
       isGroupContainer,
-      serviceScopeId,
+      scriptScopeIds,
       setThreadError,
       setLastInvokedScriptByProjectId,
+      sharedAcrossProject,
       startPreview,
     ],
   );
@@ -236,16 +250,19 @@ export function useChatProjectScripts({
     async (script: ProjectScript) => {
       const api = readNativeApi();
       const port = script.port;
-      const threadId = port != null ? serviceScopeId : actionScopeId;
-      if (!api || !activeThreadId || threadId === null) return;
+      if (!api || !activeThreadId || scriptScopeIds.length === 0) return;
       if (port != null && activeProjectId) abortProjectPreview(activeProjectId);
-      const state = selectThreadTerminalState(
-        useTerminalStateStore.getState().terminalStateByThreadId,
-        threadId,
-      );
-      const terminalIds = selectProjectScriptTerminalIds(state, script.id);
+      const terminalStateByThreadId = useTerminalStateStore.getState().terminalStateByThreadId;
+      const terminals = scriptScopeIds.flatMap((threadId) => {
+        const state = selectThreadTerminalState(terminalStateByThreadId, threadId);
+        return selectProjectScriptTerminalIds(state, script.id).map((terminalId) => ({
+          threadId,
+          terminalId,
+          running: state.runningTerminalIds.includes(terminalId),
+        }));
+      });
       const localServer =
-        port != null && !terminalIds.some((id) => state.runningTerminalIds.includes(id))
+        port != null && !terminals.some((terminal) => terminal.running)
           ? findLocalServerForProjectScript({
               script,
               localServers: projectLocalServers ?? [],
@@ -270,7 +287,11 @@ export function useChatProjectScripts({
             return;
           }
         }
-        await Promise.all(terminalIds.map((id) => closeProjectScriptTerminal(api, threadId, id)));
+        await Promise.all(
+          terminals.map((terminal) =>
+            closeProjectScriptTerminal(api, terminal.threadId, terminal.terminalId),
+          ),
+        );
       } catch (error) {
         setThreadError(activeThreadId, error instanceof Error ? error.message : stopFailure);
       } finally {
@@ -278,13 +299,12 @@ export function useChatProjectScripts({
       }
     },
     [
-      actionScopeId,
       activeProjectId,
       activeThreadId,
       launchedProjectScriptIds,
       projectLocalServers,
       queryClient,
-      serviceScopeId,
+      scriptScopeIds,
       setThreadError,
     ],
   );

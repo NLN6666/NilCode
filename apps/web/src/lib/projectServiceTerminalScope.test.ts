@@ -62,4 +62,21 @@ describe("resolveProjectScriptTerminalScope", () => {
       }),
     ).toBe(`project-action:${THREAD_A}`);
   });
+
+  // With a shared browser, a portless dev server started in one chat must show in every chat.
+  it("puts non-service runs in the project scope when the project shares its browser", () => {
+    const fromA = resolveProjectScriptTerminalScope({
+      isService: false,
+      sharedAcrossProject: true,
+      projectId: PROJECT_ERP,
+      threadId: THREAD_A,
+    });
+    expect(fromA).toBe(
+      resolveProjectScriptTerminalScope({
+        isService: true,
+        projectId: PROJECT_ERP,
+        threadId: THREAD_B,
+      }),
+    );
+  });
 });
