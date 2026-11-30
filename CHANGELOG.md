@@ -2,6 +2,7 @@
 
 ## Unreleased — dev integration
 
+- Serve Synara Design on every host without Synara Alto (Pro): the canvas, its RPCs, agent tools and per-turn context no longer depend on a Pro subscription or `SYNARA_DESIGN_CANVAS=1`.
 - Merge `main` through `e4556f38b` (Synara 1.7.0), adopting Synara Design, lower-memory multi-chat streaming, connected-host project creation and the shutdown/Hub fixes while retaining NilCode's three-language UI, Advisor, OMP, multi-tab side chats and staged desktop shutdown logs.
 - Open image and text previews from Windows workspace links written as `/D:/…`, including file tabs already open with that path.
 - Run project actions in separate, collapsed terminals below the right dock, even while a regular terminal is busy. A successful stop, including from Local Servers for a listener owned by the action, removes only the action's terminal; a failed stop keeps it accessible.

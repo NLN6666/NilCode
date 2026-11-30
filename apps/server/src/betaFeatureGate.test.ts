@@ -1,6 +1,6 @@
 // FILE: betaFeatureGate.test.ts
 // Purpose: Verify the server host's shared feature policy: saved Inbox recaps ship on every
-//          flavor, and Canvas follows Synara Pro on every flavor, adding no turn context without it.
+//          flavor, and Canvas ships on every flavor with its turn context, with or without Synara Pro.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,7 +15,6 @@ import {
   ACCOUNT_INBOX_BETA_FEATURE,
   DESIGN_CANVAS_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
-import { DESIGN_CANVAS_OPT_IN_ENV } from "./designCanvasAccess";
 import { registerProEntitlement, type ProEntitlementSource } from "./proEntitlementRegistry";
 
 const directories: string[] = [];
@@ -54,15 +53,13 @@ it.each([
   [SYNARA_BETA_BUNDLE_ID, false],
   [SYNARA_BETA_BUNDLE_ID, true],
 ] as const)(
-  "ships Canvas on every flavor and adds canvas context to a linked chat only with Synara Pro (%s, pro %s)",
+  "ships Canvas on every flavor and adds canvas context to a linked chat with or without Synara Pro (%s, pro %s)",
   async (bundleId, pro) => {
     vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
-    // A packaged flavor ignores the development opt-in: only Pro unlocks it.
-    vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
     vi.resetModules();
     const { isServerBetaFeatureEnabled } = await import("./betaFeatureGate");
     expect(isServerBetaFeatureEnabled(DESIGN_CANVAS_BETA_FEATURE)).toBe(true);
-    // A chat linked to a work, as an agent's synara_create_canvas leaves it (written with Pro).
+    // A chat linked to a work, as an agent's synara_create_canvas leaves it.
     const directory = await mkdtemp(path.join(tmpdir(), "synara-canvas-gate-"));
     directories.push(directory);
     const threadId = ThreadId.makeUnsafe("linked-chat");
@@ -77,8 +74,7 @@ it.each([
     registry.registerProEntitlement(proSource(pro));
     const { canvasTurnContext } = await import("./canvasTurnContext");
     const context = await canvasTurnContext(directory, threadId);
-    if (pro) expect(context).toContain('workId="work"');
-    else expect(context).toBe("");
+    expect(context).toContain('workId="work"');
     registry.registerProEntitlement(undefined);
   },
 );

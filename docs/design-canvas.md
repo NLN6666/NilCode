@@ -1,54 +1,24 @@
 # Synara Design
 
 Canvas is a design surface where coding agents create and revise static HTML designs
-that the user edits beside the chat. It ships in Stable and Beta as Synara Design, part of
-Synara Alto (Pro): see [Access: Synara Alto (Pro)](#access-synara-alto-pro). Canvas state is stored per app data home, so
+that the user edits beside the chat. It ships in Stable and Beta as Synara Design, served on
+every host without Synara Alto (Pro): see [Access](#access). Canvas state is stored per app data home, so
 Beta data never reaches Stable.
 
-## Access: Synara Alto (Pro)
+## Access
 
-The server decides, per execution host, from the account signed in on that host
-(`apps/server/src/designCanvasAccess.ts`). Synara Design is unlocked when either:
-
-- the account has Synara Alto (Pro): its billing status (the same `/api/v1/billing/status` read as
-  the plan in Settings › Usage & limits › Billing) answers `available: true` and `access: "granted"`, or
-- the host is a development or non-desktop ("unknown" flavor) build started with
-  `SYNARA_DESIGN_CANVAS=1`. Stable, Beta, Canary, Remote and Cua builds ignore the variable.
-  Test suites use it to stand in for Pro.
-
-`apps/server/src/proEntitlement.ts` owns the Pro decision:
-
-| Case                                                               | Result                                                                                             |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Signed out                                                         | Locked, at once (sign-out and account deletion nudge it)                                           |
-| Billing answers `granted` (and `available`)                        | Unlocked; the confirmation is saved                                                                |
-| Billing answers `none`, `available: false`, or a 4xx               | Locked; saved as not subscribed                                                                    |
-| `granted` with an unparseable `validUntil`; a corrupt saved record | Never unlocks                                                                                      |
-| A payload that does not decode                                     | Treated as unreachable (below); never unlocks on its own                                           |
-| Account service unreachable (network, timeout, 408/429/5xx)        | Last confirmation stands until `validUntil` (or the check, when there is none) + 72 h, then locked |
-| Restart while offline                                              | Same rule, from the saved record                                                                   |
-| Record saved for another user, or clock moved back > 5 min         | Never unlocks                                                                                      |
-
-The record is saved per account authority beside the credentials
-(`pro-entitlement-<sha256(issuer)>.json`, as `remoteBillingPolicy` saves its hint) and is only
-honoured for the user and workspace that confirmed it. The server re-reads the subscription at
-start, every 30 minutes, after a sign-in, sign-out or account deletion, and when Settings reads
-a status that disagrees with its decision (that read never unlocks on its own; it triggers a
-verified refresh). Gates read the decision live, so an expiry applies to the next request.
-
-Without access, every gate refuses or is absent; existing canvases stay untouched on disk and
-reappear when Pro is confirmed again:
-
-| Surface                                     | Without Synara Alto (Pro)                                                                                              |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `canvas.*` RPCs (`wsCanvasRpc.ts`)          | `WsRpcError` code `PRO_REQUIRED`, message "Synara Design requires Synara Alto (Pro)." (`DESIGN_CANVAS_PRO_REQUIRED_*`) |
-| `canvas.subscribe`                          | Refused; an open subscription goes quiet when Pro lapses and sends a full `changed` when it returns                    |
-| Library store writes (`canvasLibraryStore`) | Every queued write refuses with the same error                                                                         |
-| Agent tools (`canvasLibraryTools.ts`)       | Left out of `tools/list` (`ToolEntry.unavailable`); a call by name answers `pro_required` with the message             |
-| Per-turn canvas context                     | None                                                                                                                   |
+Every gate (the `canvas.*` RPCs and their stream, library store writes, the agent canvas tools and
+the per-turn canvas context) asks `apps/server/src/designCanvasAccess.ts`. Unlike upstream Synara,
+which unlocks the canvas only for an account with Synara Alto (Pro), this fork grants access on
+every host and flavor, signed in or not, so `server.getConfig` always reports
+`designCanvas.access: "granted"` and the server never pushes an access change. The Pro
+entitlement (`apps/server/src/proEntitlement.ts`) still drives the plan shown in Settings; it no
+longer affects the canvas.
 
 The web reads `designCanvas.access` from `server.getConfig` (additive; a server without it reads
-as locked) and refetches it when the server pushes a `configUpdated` on an access change. While
+as locked) and refetches it when the server pushes a `configUpdated` on an access change. A host
+that reports locked (an upstream Synara server without Pro) refuses canvas RPCs with
+`PRO_REQUIRED` ("Synara Design requires Synara Alto (Pro)."). While
 locked: the Synara Design rail entry stays, unmarked; `/canvas`, a deep link and a canvas dock pane show the
 explanation ("Synara Design is part of Synara Alto (Pro)") and **Upgrade to Alto (Pro)** (the plan section of
 Settings › Usage & limits, through the same `useOpenSynaraPlan` link the rest of Settings uses);
@@ -182,7 +152,7 @@ for the default) and `set_color`. A page's `color` (set from the inspector's
 Page section with nothing selected) is lowercase `#rrggbb` or `#rrggbbaa`; the canvas paints it
 behind that page's frames, and absent (or set back with null) it shows the theme's canvas
 colour. It is additive like the other page fields: older files load unchanged, older readers
-ignore it, and a host without Synara Alto (Pro) refuses `canvas.changePages` like every canvas RPC. A new page goes last, below a trailing divider; deleting a page leaves its
+ignore it. A new page goes last, below a trailing divider; deleting a page leaves its
 divider above the page that followed. A page's `icon` is stored as any short key, so an icon
 only a newer client knows shows the default icon instead of making the work unreadable. At
 most 32 dividers. A work's `cover` (`pageId`, `frameId`) is set or
@@ -807,7 +777,7 @@ pre-wrap` when the layer would collapse them. An IME composing text keeps every 
 
 ## Agent tools
 
-Synara Alto (Pro), like every canvas RPC (`agentGateway/canvasLibraryTools.ts`; every tool
+Agents are offered the canvas tools on every host, like every canvas RPC (`agentGateway/canvasLibraryTools.ts`; every tool
 advertises an object input schema). `CANVAS_GUIDE` (`synara_canvas_guide`, just under the
 18,000-character cap a test holds) is Synara's design method, in its own words, examples and
 structure. Method comes first:
@@ -944,14 +914,12 @@ font assets instead), and per-item partial success (batches stay atomic).
 
 ## Verification
 
-Access: `proEntitlement.test.ts` (granted, none, signed out, offline within and past the
-grace, invalid data, the saved record across a restart, the account source's classification),
-`designCanvasAccess.test.ts` (the opt-in per flavor, the refusal, store writes refused with
-the library untouched), `wsCanvasRpc.test.ts` (every `canvas.*` method and the stream refused,
-served with Pro, an open stream quiet while locked), `agentGateway/mcpTransport.test.ts` (no
-canvas tools listed without Pro) and, on the web, `canvas/CanvasProLocked.browser.tsx` (the
-the locked route and pane, Upgrade to Alto (Pro), a card's Open, no subscription).
-Existing canvas tests run with `SYNARA_DESIGN_CANVAS=1`.
+Access: `designCanvasAccess.test.ts` (granted on Stable and Beta without Pro, store writes
+allowed with no entitlement registered), `wsCanvasRpc.test.ts` (writes, reads and the stream
+served without Pro), `agentGateway/mcpTransport.test.ts` (canvas tools listed on a Stable host
+without Pro), `betaFeatureGate.test.ts` (turn context with or without Pro) and, on the web,
+`canvas/CanvasProLocked.browser.tsx` (the locked route and pane a locked host gets, Upgrade to
+Alto (Pro), a card's Open, no subscription).
 
 Server: `designCanvasInline.test.ts` (also styled text ranges: a span from `insert_html` stored
 as a range of a rich block, the strict editor refusal and agent drop of an unsafe span style,
@@ -1147,7 +1115,6 @@ the isolated processes.
 
 ```sh
 SYNARA_HOME=<scratch> SYNARA_PORT=3911 SYNARA_MODE=web SYNARA_NO_BROWSER=1 \
-  SYNARA_DESIGN_CANVAS=1 \
   VITE_DEV_SERVER_URL=http://localhost:5911 DESIGN_CANVAS_FIXTURE_ROOT=<scratch> \
   bun apps/server/src/index.ts
 (cd apps/web && PORT=5911 VITE_WS_URL=ws://localhost:3911 bun run dev)

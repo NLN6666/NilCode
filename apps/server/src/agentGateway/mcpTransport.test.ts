@@ -3,13 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import {
-  DESIGN_CANVAS_PRO_REQUIRED_MESSAGE,
-  ProjectId,
-  ThreadId,
-  TurnId,
-  type OrchestrationThreadShell,
-} from "@synara/contracts";
+import { ProjectId, ThreadId, TurnId, type OrchestrationThreadShell } from "@synara/contracts";
 import {
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_PRODUCTION_BUNDLE_ID,
@@ -36,7 +30,6 @@ import {
 } from "./sessionLease.ts";
 import { GatewayToolError, type ToolEntry } from "./toolRuntime.ts";
 import { makeCanvasLibraryTools } from "./canvasLibraryTools.ts";
-import { DESIGN_CANVAS_OPT_IN_ENV } from "../designCanvasAccess.ts";
 import { registerProEntitlement } from "../proEntitlementRegistry.ts";
 
 const NOW = "2026-07-22T03:00:00.000Z";
@@ -964,7 +957,7 @@ describe("makeAgentGatewayMcpTransport runtime availability", () => {
     }),
   );
 
-  it.effect("offers agents the canvas tools only with Synara Pro or the development opt-in", () =>
+  it.effect("offers agents the canvas tools on a Stable host without Synara Pro", () =>
     Effect.gen(function* () {
       const stateDir = yield* Effect.promise(() =>
         mkdtemp(path.join(tmpdir(), "synara-canvas-tools-")),
@@ -987,19 +980,9 @@ describe("makeAgentGatewayMcpTransport runtime availability", () => {
       const transport = makeTransport({ threads: [thread], tools });
       const list = { jsonrpc: "2.0", id: "list", method: "tools/list" };
 
-      vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "");
-      assert.deepEqual(listedTools((yield* post(transport, "token-1", list)).body), []);
-      const refused = yield* post(transport, "token-1", toolCallBody("synara_list_canvases"));
-      assert.deepEqual(toolResultErrorOf(refused), {
-        error: { code: "pro_required", message: DESIGN_CANVAS_PRO_REQUIRED_MESSAGE },
-      });
-
-      // A confirmed subscription offers them on a Stable host, where the opt-in is ignored.
       vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, SYNARA_PRODUCTION_BUNDLE_ID);
-      vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
-      assert.deepEqual(listedTools((yield* post(transport, "token-1", list)).body), []);
       registerProEntitlement({
-        current: () => ({ pro: true, reason: "pro", validUntil: null }),
+        current: () => ({ pro: false, reason: "not-subscribed", validUntil: null }),
         refresh: async () => {},
         signedOut: () => {},
         observe: () => {},
