@@ -11,9 +11,9 @@ Every gate (the `canvas.*` RPCs and their stream, library store writes, the agen
 the per-turn canvas context) asks `apps/server/src/designCanvasAccess.ts`. Unlike upstream Synara,
 which unlocks the canvas only for an account with Synara Alto (Pro), this fork grants access on
 every host and flavor, signed in or not, so `server.getConfig` always reports
-`designCanvas.access: "granted"` and the server never pushes an access change. The Pro
-entitlement (`apps/server/src/proEntitlement.ts`) still drives the plan shown in Settings; it no
-longer affects the canvas.
+`designCanvas.access: "granted"` and the server never pushes an access change. Subscription and
+billing logic is unchanged; the canvas no longer reads the Pro entitlement monitor
+(`apps/server/src/proEntitlement.ts`).
 
 The web reads `designCanvas.access` from `server.getConfig` (additive; a server without it reads
 as locked) and refetches it when the server pushes a `configUpdated` on an access change. A host
