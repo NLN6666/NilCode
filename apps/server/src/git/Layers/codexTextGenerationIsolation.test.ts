@@ -347,6 +347,48 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
     }),
   );
 
+  it.effect("keeps a Windows PATH stored under any casing so the configured CLI resolves", () =>
+    Effect.sync(() => {
+      // A GUI-launched Windows process stores `Path`, `ComSpec` and `windir`.
+      const windowsEnv = {
+        Path: "C:\\npm;C:\\Windows\\System32",
+        ComSpec: "C:\\Windows\\System32\\cmd.exe",
+        windir: "C:\\Windows",
+        SystemRoot: "C:\\Windows",
+        PATHEXT: ".COM;.EXE;.CMD",
+      };
+      const build = (platform: NodeJS.Platform) =>
+        buildCodexTextGenerationChildEnv({
+          sourceEnv: { ...windowsEnv, https_proxy: "http://proxy.test:1" },
+          trustedPlatformEnv: windowsEnv,
+          isolatedHomePath: "C:\\isolated\\home",
+          isolatedTempPath: "C:\\isolated\\home\\tmp",
+          providerEnvKeys: [],
+          usesAwsCredentials: false,
+          platform,
+        });
+
+      const env = build("win32");
+      expect(env).toMatchObject({
+        PATH: "C:\\npm;C:\\Windows\\System32",
+        COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+        WINDIR: "C:\\Windows",
+        SystemRoot: "C:\\Windows",
+        PATHEXT: ".COM;.EXE;.CMD",
+      });
+      // One Windows variable is copied once, not once per casing.
+      const names = Object.keys(env).map((name) => name.toLowerCase());
+      expect(names.filter((name) => name === "systemroot")).toHaveLength(1);
+      expect(names.filter((name) => name === "https_proxy")).toHaveLength(1);
+      expect(Object.entries(env).find(([name]) => name.toLowerCase() === "https_proxy")?.[1]).toBe(
+        "http://proxy.test:1",
+      );
+
+      // POSIX names are case-sensitive: `Path` is not PATH there.
+      expect(build("linux")).not.toHaveProperty("PATH");
+    }),
+  );
+
   it.effect("allows only direct AWS credentials when the selected provider requires AWS", () =>
     Effect.sync(() => {
       const env = buildCodexTextGenerationChildEnv({

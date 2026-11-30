@@ -564,10 +564,24 @@ function copyPresentEnvironment(
   target: Record<string, string>,
   source: NodeJS.ProcessEnv,
   keys: Iterable<string>,
+  platform: NodeJS.Platform,
 ): void {
   for (const key of keys) {
-    const value = source[key];
-    if (typeof value === "string") target[key] = value;
+    if (platform !== "win32") {
+      const value = source[key];
+      if (typeof value === "string") target[key] = value;
+      continue;
+    }
+    // Windows variable names are case-insensitive, and a GUI-launched process
+    // stores `Path`, `ComSpec` and `windir`. An exact `PATH` lookup misses them,
+    // leaving the child without PATH so `codex` resolves to whichever codex.exe
+    // the parent PATH lists first instead of the configured CLI.
+    const lowerKey = key.toLowerCase();
+    if (Object.keys(target).some((name) => name.toLowerCase() === lowerKey)) continue;
+    const sourceKey = Object.keys(source).find(
+      (name) => name.toLowerCase() === lowerKey && typeof source[name] === "string",
+    );
+    if (sourceKey !== undefined) target[key] = source[sourceKey] as string;
   }
 }
 
@@ -579,18 +593,20 @@ export function buildCodexTextGenerationChildEnv(input: {
   readonly providerEnvKeys: ReadonlyArray<string>;
   readonly usesAwsCredentials: boolean;
   readonly awsRegion?: string;
+  readonly platform?: NodeJS.Platform;
 }): Record<string, string> {
+  const platform = input.platform ?? process.platform;
   const env: Record<string, string> = {};
-  copyPresentEnvironment(env, input.trustedPlatformEnv, PLATFORM_ENV_KEYS);
-  copyPresentEnvironment(env, input.sourceEnv, LOCALE_ENV_KEYS);
+  copyPresentEnvironment(env, input.trustedPlatformEnv, PLATFORM_ENV_KEYS, platform);
+  copyPresentEnvironment(env, input.sourceEnv, LOCALE_ENV_KEYS, platform);
   for (const key of Object.keys(input.sourceEnv)) {
-    if (/^LC_[A-Z0-9_]+$/.test(key)) copyPresentEnvironment(env, input.sourceEnv, [key]);
+    if (/^LC_[A-Z0-9_]+$/.test(key)) copyPresentEnvironment(env, input.sourceEnv, [key], platform);
   }
-  copyPresentEnvironment(env, input.sourceEnv, PROXY_TLS_ENV_KEYS);
-  copyPresentEnvironment(env, input.sourceEnv, OPENAI_ENV_KEYS);
-  copyPresentEnvironment(env, input.sourceEnv, input.providerEnvKeys);
+  copyPresentEnvironment(env, input.sourceEnv, PROXY_TLS_ENV_KEYS, platform);
+  copyPresentEnvironment(env, input.sourceEnv, OPENAI_ENV_KEYS, platform);
+  copyPresentEnvironment(env, input.sourceEnv, input.providerEnvKeys, platform);
   if (input.usesAwsCredentials) {
-    copyPresentEnvironment(env, input.sourceEnv, AWS_ENV_KEYS);
+    copyPresentEnvironment(env, input.sourceEnv, AWS_ENV_KEYS, platform);
     env.AWS_EC2_METADATA_DISABLED = "true";
     if (input.awsRegion) env.AWS_REGION = input.awsRegion;
     const hasBearer = nonEmptyString(env.AWS_BEARER_TOKEN_BEDROCK) !== undefined;
