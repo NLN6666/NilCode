@@ -5295,13 +5295,15 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
   writeDesktopLogHeader(`${reason} shutdown start`);
   const shutdown = shutdownDesktopServices({
     suspendNativeInput: () => cuaDriverHost?.suspend(),
-    stopBackend: stopBackendAndWaitForExit,
+    stopBackend: async () => {
+      await stopBackendAndWaitForExit();
+      // Staged like the backend's own shutdown log: the desktop half runs after
+      // this, so without the marker its cost is indistinguishable from the
+      // backend being slow to exit. Logged only once the backend really exited.
+      writeDesktopLogHeader(`${reason} backend exited`);
+    },
     auxiliaryTimeoutMs: DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS,
     disposeDesktop: async () => {
-      // Staged like the backend's own shutdown log: this half runs after the
-      // backend is gone, so without markers its cost is indistinguishable from
-      // the backend being slow to exit.
-      writeDesktopLogHeader(`${reason} backend exited`);
       clearUpdateBackgroundBlurTimer();
       clearUpdateCheckTimeoutTimer();
       clearUpdatePollTimer();
