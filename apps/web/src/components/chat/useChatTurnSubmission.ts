@@ -109,7 +109,6 @@ export function useChatTurnSubmission({
   currentActiveGitBranch,
   isContainerLandingProject,
   syncServerShellSnapshot,
-  activeRootBranch,
   gitBranchSourceCwd,
   setStoreThreadError,
   queryClient,
@@ -763,6 +762,8 @@ export function useChatTurnSubmission({
         });
         return true;
       }
+      // Git status can still be pending before the worktree setup claims the send.
+      sendPreflightInFlightRef.current = true;
       const workspace = await prepareChatSendWorkspace({
         activeThread,
         isServerThread,
@@ -792,12 +793,14 @@ export function useChatTurnSubmission({
         syncServerShellSnapshot,
         clearProjectDraftThreadId,
         setDraftThreadContext,
-        activeRootBranch,
         gitBranchSourceCwd,
         setStoreThreadError,
         queryClient,
+      }).finally(() => {
+        sendPreflightInFlightRef.current = false;
       });
       if (workspace === false) return false;
+      if (sendInFlightRef.current || hasActiveComposerSend(activeThread.id)) return false;
       if (hasPendingCacheReview()) return false;
       const {
         threadIdForSend,
@@ -1086,7 +1089,6 @@ export function useChatTurnSubmission({
       currentActiveGitBranch,
       isContainerLandingProject,
       syncServerShellSnapshot,
-      activeRootBranch,
       gitBranchSourceCwd,
       setStoreThreadError,
       queryClient,

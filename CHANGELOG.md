@@ -2,6 +2,7 @@
 
 ## Unreleased — dev integration
 
+- Merge `main` through `e4556f38b` (Synara 1.7.0), adopting Synara Design, lower-memory multi-chat streaming, connected-host project creation and the shutdown/Hub fixes while retaining NilCode's three-language UI, Advisor, OMP, multi-tab side chats and staged desktop shutdown logs.
 - Open image and text previews from Windows workspace links written as `/D:/…`, including file tabs already open with that path.
 - Run project actions in separate, collapsed terminals below the right dock, even while a regular terminal is busy. A successful stop, including from Local Servers for a listener owned by the action, removes only the action's terminal; a failed stop keeps it accessible.
 - Isolate transcript, work-log and tool-summary test languages per case, restoring the system preference afterward so shuffled runs do not depend on another test's locale.
@@ -34,6 +35,35 @@
 - Keep service output attached to its adopted terminal and shared browser menu captures attached to their browser surface, preserving native viewport size and document ownership.
 - Keep the shared server RPC declarations, MCP process boundary, prompt-injection budget, and production-stage dependency patch verification. Build with the pinned Bun 1.4.4 / Node 24.13.1 toolchain.
 - Let the native smoke runner remove Chromium profiles only after Electron exits, avoiding Windows profile-lock failures without weakening viewport or remote-resource assertions.
+
+## 1.7.0 — 2026-11-29
+
+**Lower memory use during multi-chat streaming, Synara Design for Alto (Pro), and a more responsive iOS Simulator.**
+
+### Added
+
+- **Synara Design** gives Alto (Pro) subscribers a shared design canvas for agent-created layouts. Edit pages, frames and layers beside a chat or in the full editor, leave comments, restore an agent edit, and export to PNG or PDF. Subscription access is checked on the execution host. [#2345](https://github.com/Emanuele-web04/synara/pull/2345)
+- OpenCode's native task subagents open as child threads in **Subagents**. [#2349](https://github.com/Emanuele-web04/synara/pull/2349)
+- Create a child folder from the project picker and clone a GitHub repository into a connected computer's workspace when the host supports it. Tab completes paths in the project setup flow. [#2336](https://github.com/Emanuele-web04/synara/pull/2336)
+- Assign shortcuts to jump directly to open chat tabs 1–9. **Settings → Chats → Conversation** can cap generated titles at 3–8 words (default 6). **Settings → Appearance → App** adds square corners with the custom title bar on Linux and Windows 11. Restart to apply the change. [#2218](https://github.com/Emanuele-web04/synara/pull/2218), [#2316](https://github.com/Emanuele-web04/synara/pull/2316), [#2331](https://github.com/Emanuele-web04/synara/pull/2331)
+
+### Changed
+
+- Synara parks hidden terminal renderers and older idle provider sessions, batches updates for offscreen chats, and shares diff workers. On Apple Silicon with a scripted provider fixture, total resident memory fell from **2.25 GiB to 1.74 GiB (−23%)** with 10 chats and 4 streaming, and from **1.89 GiB to 1.62 GiB (−14%)** with 5 chats and 3 streaming. In the 10-chat streaming run, renderer layout time fell from **15.6 to 3.6 ms/s**. These results measure those streaming workloads. [#2348](https://github.com/Emanuele-web04/synara/pull/2348), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+- Image thumbnails load near the viewport and decode asynchronously. The terminal opens without a tab bar, and the split-view chat picker filters by chat title or project. [#2224](https://github.com/Emanuele-web04/synara/pull/2224), [#2346](https://github.com/Emanuele-web04/synara/pull/2346)
+- The iOS Simulator pane sends live pointer gestures, keeps recent frames under load, and can request a keyframe in place. Observed actions avoid an extra settle wait when the screen remains unchanged. [#2340](https://github.com/Emanuele-web04/synara/pull/2340), [#2358](https://github.com/Emanuele-web04/synara/pull/2358)
+- Self-hosted servers can tune the idle provider session reaper with `SYNARA_PROVIDER_SESSION_REAPER_MS` and the warm idle runtime cap with `SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`. [#2341](https://github.com/Emanuele-web04/synara/pull/2341), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+
+### Fixed
+
+- Hub coordinators receive one summary per worker batch, stay reachable after oversized legacy roll-ups, and wake for late Git worker Library reports. Provisional checkpoints no longer mark running workers as interrupted. Delegation waits track queued child turns and return progress before the caller's deadline. Linking an already-linked PR succeeds. [#2350](https://github.com/Emanuele-web04/synara/pull/2350), [#2351](https://github.com/Emanuele-web04/synara/pull/2351), [#2356](https://github.com/Emanuele-web04/synara/pull/2356), [#2337](https://github.com/Emanuele-web04/synara/pull/2337), [#2319](https://github.com/Emanuele-web04/synara/pull/2319), [#2310](https://github.com/Emanuele-web04/synara/pull/2310)
+- Compatible direct browser sign-ins survive a clean desktop quit. HTML previews render in connected-computer chats inside the desktop app. Computer Use recovers on later calls after its host restarts. [#2335](https://github.com/Emanuele-web04/synara/pull/2335), [#2344](https://github.com/Emanuele-web04/synara/pull/2344), [#2223](https://github.com/Emanuele-web04/synara/pull/2223)
+- Claude clears finished background tasks and accepts ordinary chat messages while background work defers Computer setup. Antigravity consolidates repeated answered questions and can finish shutdown after storage errors. Packaged desktop builds detect Devin installed in the official CLI locations. [#2338](https://github.com/Emanuele-web04/synara/pull/2338), [#2352](https://github.com/Emanuele-web04/synara/pull/2352), [#2342](https://github.com/Emanuele-web04/synara/pull/2342), [#2347](https://github.com/Emanuele-web04/synara/pull/2347), [#2334](https://github.com/Emanuele-web04/synara/pull/2334)
+- New chat tabs start from the project's defaults. Restored drafts near the composer width threshold keep a stable layout. [#2322](https://github.com/Emanuele-web04/synara/pull/2322), [#2325](https://github.com/Emanuele-web04/synara/pull/2325)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires a live Microsoft Defender scan. Manual installation, in-place updates and live provider sessions require separate verification.
 
 ## 1.6.8 — 2026-11-25
 

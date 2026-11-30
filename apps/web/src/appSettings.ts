@@ -25,6 +25,8 @@ import {
   TrimmedNonEmptyString,
   ProviderKind,
   SidechatExpiry,
+  DEFAULT_THREAD_TITLE_MAX_WORDS,
+  ThreadTitleMaxWords,
   SourceControlWritingStyle,
   SourceControlCustomInstructions,
   type ProviderStartOptions,
@@ -490,6 +492,8 @@ export const AppSettingsSchema = Schema.Struct({
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
+  // Server-backed: the word cap for auto-generated thread titles.
+  threadTitleMaxWords: ThreadTitleMaxWords.pipe(withDefaults(() => DEFAULT_THREAD_TITLE_MAX_WORDS)),
   // Local-only UI preferences for hiding sidebar surfaces a user doesn't want.
   // `showChatsSection` controls the standalone "Chats" list in the sidebar footer
   // (rootless chats not tied to a project). `showGroupsSection` controls the
@@ -590,6 +594,8 @@ export const AppSettingsSchema = Schema.Struct({
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
   useCustomTitleBar: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Electron's rounded corners on that frameless window. Also fixed at window creation.
+  useRoundedWindowCorners: Schema.Boolean.pipe(withDefaults(() => true)),
   enableTaskCompletionToasts: Schema.Boolean.pipe(withDefaults(() => true)),
   enableSystemTaskCompletionNotifications: Schema.Boolean.pipe(withDefaults(() => true)),
   // Finished-work alerts wait for the agent's background subagents too, and a
@@ -1749,6 +1755,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     defaultThreadEnvMode: settings.defaultThreadEnvMode,
     githubInboxIncludeUpstreams: settings.githubInboxIncludeUpstreams,
     sidechatExpiry: settings.sidechatExpiry,
+    threadTitleMaxWords: settings.threadTitleMaxWords,
     enableAssistantStreaming: settings.enableAssistantStreaming,
     enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
     keepAwakeMode: settings.keepAwakeMode,
@@ -1911,6 +1918,9 @@ export function appSettingsPatchToServerSettingsPatch(
     patch.sidechatExpiry === "never"
   ) {
     serverPatch.sidechatExpiry = patch.sidechatExpiry;
+  }
+  if (patch.threadTitleMaxWords !== undefined) {
+    serverPatch.threadTitleMaxWords = patch.threadTitleMaxWords;
   }
   if (hasOwn(patch, "onboardingCompletedAt")) {
     serverPatch.onboardingCompletedAt = patch.onboardingCompletedAt ?? null;

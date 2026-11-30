@@ -332,7 +332,7 @@ function UsageAnalyticsBody(props: {
       <section className="flex flex-col gap-6">
         <div className="flex flex-col gap-8 @3xl:flex-row @3xl:gap-10">
           <div className="flex flex-col gap-1.5 @3xl:w-60 @3xl:shrink-0">
-            <span className="text-ui-sm tracking-wide text-muted-foreground uppercase">
+            <span className="text-ui-sm text-muted-foreground">
               {metric === "cost"
                 ? t("settings:analytics_apiCost")
                 : t("settings:analytics_processedTokens")}
@@ -582,7 +582,7 @@ function UsageAnalyticsBody(props: {
         </div>
         <div className="flex flex-col gap-4">
           <SectionTitle title={t("settings:analytics_about")} />
-          <ul className="flex list-disc flex-col gap-2 pl-4 text-ui text-muted-foreground marker:text-foreground/30">
+          <ul className="flex list-disc flex-col gap-2 pl-4 text-ui text-muted-foreground marker:text-muted-foreground">
             <li>{t("settings:analytics_costExplanation")}</li>
             {reportedNames ? (
               <li>{t("settings:analytics_reportedCost", { providers: reportedNames })}</li>

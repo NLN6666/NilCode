@@ -61,6 +61,14 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 /** Simplified Chinese (Stable and Beta), including native menus and permission explanations. */
 export const CHINESE_UI_BETA_FEATURE = "chinese-ui";
 
+/**
+ * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
+ * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
+ * flavor gate: the server unlocks it per signed-in account with Synara Pro (see
+ * `apps/server/src/designCanvasAccess.ts`).
+ */
+export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
+
 export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 /**

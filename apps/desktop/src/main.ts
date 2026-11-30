@@ -125,6 +125,7 @@ import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
   runAfterDesktopShutdown,
+  shutdownDesktopServices,
   shouldDeferDesktopWindowClose,
   stopPosixBackendAndWait,
   stopWindowsBackendAndWait,
@@ -347,7 +348,7 @@ import { applyDesktopGraphicsPolicy } from "./desktopGraphicsPolicy";
 import { handleDesktopStdioError, isBrokenPipeError } from "./desktopProcessErrors";
 import { createDesktopStaticProtocolResolver } from "./desktopStaticProtocol";
 import {
-  readCustomTitleBarPreference,
+  readCustomTitleBarSettings,
   resolveDesktopCustomTitleBarState,
   resolveDesktopTitleBarFrameOptions,
   writeCustomTitleBarPreference,
@@ -607,12 +608,14 @@ const AUTO_UPDATE_DIAGNOSTICS_TIMEOUT_MS = 2_800;
 // keychain, signature change, wedged SecurityAgent). Startup must not wait on
 // it: session cookies are disposable, a bricked launch is not.
 const BROWSER_SESSION_RESTORE_TIMEOUT_MS = 5_000;
+const BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS = 2_000;
 // User-driven like the menu and renderer reasons, so it must not be filtered
 // out by the automatic-activity suppression a previous install failure arms.
 const UPDATE_CHECK_REASON_MIGRATION_RECOVERY = "migration recovery";
 const UPDATE_INSTALL_MARKER_FILE_NAME = "pending-update-install.json";
 const BACKEND_FORCE_KILL_DELAY_MS = 8_000;
 const BACKEND_SHUTDOWN_TIMEOUT_MS = 10_000;
+const DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS = 5_000;
 // Provider finalizers stop every owned runtime concurrently, but POSIX leaves
 // extra headroom for the rest of the Effect scope to close cleanly.
 const POSIX_BACKEND_TERMINATE_DELAY_MS = 15_000;
@@ -635,6 +638,8 @@ type DesktopUpdateErrorContext = DesktopUpdateState["errorContext"];
 let mainWindow: BrowserWindow | null = null;
 /** Whether the live BrowserWindow was created with `frame: false` (win32/linux). */
 let customTitleBarActive = false;
+/** Whether the live frameless BrowserWindow was created with Electron's rounded corners. */
+let roundedCornersActive = true;
 let backendProcess: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
 let backendAuthToken = "";
@@ -3795,6 +3800,7 @@ async function stopBackendForUpdateInstall(
     updaterWindowToRestore = mainWindow;
     hideDesktopWindowForImmediateQuit();
   }
+  await cuaDriverHost?.suspend();
   await stopBackendAndWaitForExit();
   updateInstallPreparation.requireActive(attempt);
 }
@@ -5196,7 +5202,6 @@ function takeBackendProcessForShutdown(): ChildProcess.ChildProcess | null {
 }
 
 async function stopBackendAndWaitForExit(): Promise<void> {
-  await cuaDriverHost?.suspend();
   const child = takeBackendProcessForShutdown();
   if (!child) return;
   const backendChild = child;
@@ -5288,9 +5293,11 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
   desktopHangWatchdog = null;
   hideDesktopWindowForImmediateQuit();
   writeDesktopLogHeader(`${reason} shutdown start`);
-  const shutdown = runAfterDesktopShutdown(
-    stopBackendAndWaitForExit(),
-    async () => {
+  const shutdown = shutdownDesktopServices({
+    suspendNativeInput: () => cuaDriverHost?.suspend(),
+    stopBackend: stopBackendAndWaitForExit,
+    auxiliaryTimeoutMs: DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS,
+    disposeDesktop: async () => {
       // Staged like the backend's own shutdown log: this half runs after the
       // backend is gone, so without markers its cost is indistinguishable from
       // the backend being slow to exit.
@@ -5313,7 +5320,13 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
           session.fromPartition(BROWSER_SESSION_PARTITION),
         ).dispose();
       }
-      await browserSessionRestore?.shutdown();
+      if (browserSessionRestore) {
+        await runBrowserSessionOperation(
+          browserSessionRestore,
+          "shutdown",
+          BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS,
+        );
+      }
       writeDesktopLogHeader(`${reason} appsnap disposed`);
       writeDesktopLogHeader(`${reason} browser services disposed`);
       restoreStdIoCapture?.();
@@ -5329,8 +5342,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       backendLogSink?.close();
       desktopLogSink?.close();
     },
-    { runAfterShutdownFailure: true },
-  );
+  });
   desktopShutdownPromise = shutdown;
 
   try {
@@ -5666,6 +5678,7 @@ function registerIpcHandlers(): void {
       return new Promise<string | null>((resolve) => {
         let clickedId: string | null = null;
         const template = buildContextMenuTemplate(items, {
+          platform: process.platform,
           decorateLabel: (label) =>
             process.platform === "darwin"
               ? `${label}${MAC_CONTEXT_MENU_LABEL_TRAILING_PADDING}`
@@ -5806,7 +5819,23 @@ function registerIpcHandlers(): void {
     if (!state.supported) {
       return state;
     }
-    writeCustomTitleBarPreference(DESKTOP_CUSTOM_TITLE_BAR_PATH, rawEnabled);
+    writeCustomTitleBarPreference(DESKTOP_CUSTOM_TITLE_BAR_PATH, {
+      enabled: rawEnabled,
+      roundedCorners: state.roundedCornersPreference,
+    });
+    return getDesktopCustomTitleBarState();
+  });
+
+  ipcMain.removeHandler(IPC.customTitleBarSetRoundedCorners);
+  ipcMain.handle(IPC.customTitleBarSetRoundedCorners, async (_event, rawEnabled: unknown) => {
+    const state = getDesktopCustomTitleBarState();
+    if (typeof rawEnabled !== "boolean" || !state.supported) {
+      return state;
+    }
+    writeCustomTitleBarPreference(DESKTOP_CUSTOM_TITLE_BAR_PATH, {
+      enabled: state.preference,
+      roundedCorners: rawEnabled,
+    });
     return getDesktopCustomTitleBarState();
   });
 
@@ -6176,12 +6205,16 @@ function getTitleBarOptions(): BrowserWindowConstructorOptions {
       trafficLightPosition: getMacTrafficLightPosition(),
     };
   }
-  const preference = readCustomTitleBarPreference(DESKTOP_CUSTOM_TITLE_BAR_PATH);
+  const { enabled: preference, roundedCorners } = readCustomTitleBarSettings(
+    DESKTOP_CUSTOM_TITLE_BAR_PATH,
+  );
   const frameOptions = resolveDesktopTitleBarFrameOptions({
     platform: process.platform,
     preference,
+    roundedCorners,
   });
   customTitleBarActive = "frame" in frameOptions && frameOptions.frame === false;
+  roundedCornersActive = roundedCorners;
   return frameOptions;
 }
 
@@ -6200,10 +6233,13 @@ function getKeepAwakeController(): KeepAwakeController {
 }
 
 function getDesktopCustomTitleBarState() {
+  const saved = readCustomTitleBarSettings(DESKTOP_CUSTOM_TITLE_BAR_PATH);
   return resolveDesktopCustomTitleBarState({
     platform: process.platform,
-    preference: readCustomTitleBarPreference(DESKTOP_CUSTOM_TITLE_BAR_PATH),
+    preference: saved.enabled,
     active: customTitleBarActive,
+    roundedCornersPreference: saved.roundedCorners,
+    roundedCornersActive,
   });
 }
 
@@ -6671,28 +6707,32 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-// Restores the imported browser session's cookies. Never rejects: a failure or timeout
-// leaves the browser without saved cookies, as before.
-async function restoreBrowserSession(restore: BrowserSessionRestore): Promise<void> {
+// An unavailable key store or cookie target must not block desktop startup or quit.
+async function runBrowserSessionOperation(
+  restore: BrowserSessionRestore,
+  operation: "initialize" | "shutdown",
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    let restoreTimer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        restore.initialize().finally(() => clearTimeout(restoreTimer)),
-        new Promise<never>((_, reject) => {
-          restoreTimer = setTimeout(
-            () => reject(new Error("Browser session restoration timed out.")),
-            BROWSER_SESSION_RESTORE_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(restoreTimer);
-    }
+    await Promise.race([
+      restore[operation](),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          // A late operation must not replay cookies or certify a clean quit.
+          restore.dispose();
+          reject(new Error("Browser session operation timed out."));
+        }, timeoutMs);
+      }),
+    ]);
   } catch {
     console.warn(
-      "[Synara browser] Secure session restoration is unavailable; no saved session cookies were restored.",
+      operation === "initialize"
+        ? "[Synara browser] Secure session restoration did not complete."
+        : "[Synara browser] Could not save session cookies for the next launch.",
     );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -6721,10 +6761,15 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     createCookieSessionBackend(BROWSER_SESSION_PARTITION),
     browserOsKeyStore,
   );
+  app.once("will-quit", () => browserSessionRestore?.dispose());
   // Saved cookies feed neither the backend nor the window, so they are restored while the
   // backend starts. Browser tools and the first window wait for them below, so no page in
   // the browser partition loads before they are back.
-  const browserSessionRestored = restoreBrowserSession(browserSessionRestore);
+  const browserSessionRestored = runBrowserSessionOperation(
+    browserSessionRestore,
+    "initialize",
+    BROWSER_SESSION_RESTORE_TIMEOUT_MS,
+  );
 
   registerIpcHandlers();
   // Apply the saved keep-awake preference at launch, before any window reports.

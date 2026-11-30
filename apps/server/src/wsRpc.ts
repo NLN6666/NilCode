@@ -1,3 +1,5 @@
+import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
+import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
 import {
   desktopUpdateAuthorityForSession,
@@ -602,6 +604,7 @@ const makeWsRpcHandlersLayer = () =>
       const usageAnalyticsQuery = yield* UsageAnalyticsQuery;
       const threadSearchQuery = yield* ThreadSearchQuery;
       const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
+
       const providerAdapterRegistry = yield* ProviderAdapterRegistry;
       const providerDiscoveryService = yield* ProviderDiscoveryService;
       const providerHealth = yield* ProviderHealth;
@@ -1102,6 +1105,7 @@ const makeWsRpcHandlersLayer = () =>
           issues: keybindingsConfig.issues,
           providers: providerStatuses,
           availableEditors,
+          designCanvas: designCanvasAccess(),
         };
       });
 
@@ -1341,6 +1345,24 @@ const makeWsRpcHandlersLayer = () =>
 
       const rpcEffect = <A, E, R>(effect: Effect.Effect<A, E, R>, fallbackMessage: string) =>
         effect.pipe(Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)));
+      // Every canvas RPC and its event stream refuse without Synara Pro; see wsCanvasRpc.ts.
+      const canvasRpcHandlers = makeCanvasRpcHandlers({
+        stateDir: config.stateDir,
+        projectExists: projectExistsFrom(projectionReadModelQuery.getProjectShellById),
+        guardEventStream: (clientId, stream) =>
+          streamAdmission.guard(
+            clientId,
+            { key: "canvas.events" },
+            // Events may carry layer deltas; a subscriber that falls behind restarts
+            // and gets the full invalidation instead of a long backlog.
+            bufferLiveUiStream(stream, {
+              label: "canvas.events",
+              capacity: 256,
+              onDroppedEvents: failLiveUiStreamForSnapshotResync,
+            }),
+          ),
+        toRpcError: toWsRpcError,
+      });
 
       /**
        * The account RPCs are owner-only, entirely — reads included; see
@@ -2431,6 +2453,8 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to list studio thread outputs",
           ),
+        [WS_METHODS.filesystemCreateFolder]: (input) =>
+          rpcEffect(workspaceEntries.createFolder(input), "Failed to create folder"),
         [WS_METHODS.filesystemBrowse]: (input) =>
           rpcEffect(workspaceEntries.browse(input), "Failed to browse filesystem"),
         [WS_METHODS.shellOpenInEditor]: (input) =>
@@ -3217,14 +3241,31 @@ const makeWsRpcHandlersLayer = () =>
                       payload: { providers },
                     })),
                   ),
-                  bufferLiveUiStream(serverSettings.streamViews, {
-                    label: "server.settings",
-                    onDroppedEvents: failLiveUiStreamForSnapshotResync,
-                  }).pipe(
-                    Stream.map((settings) => ({
-                      type: "settingsUpdated" as const,
-                      payload: { settings },
-                    })),
+                  Stream.merge(
+                    bufferLiveUiStream(serverSettings.streamViews, {
+                      label: "server.settings",
+                      onDroppedEvents: failLiveUiStreamForSnapshotResync,
+                    }).pipe(
+                      Stream.map((settings) => ({
+                        type: "settingsUpdated" as const,
+                        payload: { settings },
+                      })),
+                    ),
+                    // Synara Pro confirmed or lost: clients refetch the config and show or lock
+                    // the canvas. Only the access change rides along, not keybinding issues.
+                    Stream.callback<ServerConfigStreamEvent>((queue) =>
+                      Effect.gen(function* () {
+                        const unwatch = onDesignCanvasAccessChange((designCanvas) => {
+                          Effect.runFork(
+                            Queue.offer(queue, {
+                              type: "configUpdated",
+                              payload: { issues: [], providers: [], designCanvas },
+                            }).pipe(Effect.asVoid),
+                          );
+                        });
+                        yield* Effect.addFinalizer(() => Effect.sync(unwatch));
+                      }),
+                    ),
                   ),
                 ),
               ),
@@ -3756,6 +3797,7 @@ const makeWsRpcHandlersLayer = () =>
               Stream.mapError((cause) => toWsRpcError(cause, "Automation event stream failed")),
             ),
           ),
+        ...canvasRpcHandlers,
         // Keep refusal handling for hosts that do not offer Tasks.
         [WS_METHODS.todoList]: () =>
           whenTasksEnabled(rpcEffect(todoService.list(), "Failed to list tasks")),

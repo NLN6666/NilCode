@@ -12,6 +12,7 @@ import type { LucideIcon } from "~/lib/icons";
 import {
   BackgroundTrayIcon,
   BotIcon,
+  CanvasIcon,
   DeviceMobileIcon,
   DiffIcon,
   FileIcon,
@@ -53,6 +54,7 @@ const RIGHT_DOCK_PANE_ICONS: Record<RightDockPaneKind, LucideIcon> = {
   pullRequest: GitPullRequestIcon,
   services: ServerIcon,
   subagents: BotIcon,
+  canvas: CanvasIcon,
   backgroundTasks: BackgroundTrayIcon,
 };
 
@@ -68,6 +70,7 @@ const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
   pullRequest: "git:general_environmentPullRequest",
   services: "desktop:services",
   subagents: "chat:subagents",
+  canvas: "workspace:canvasTitle",
   backgroundTasks: "chat:backgroundTasks",
 };
 
