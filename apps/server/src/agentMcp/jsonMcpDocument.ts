@@ -7,7 +7,9 @@
 //          ANTIGRAVITY_JSON_MCP_DIALECT, OPENCODE_JSON_MCP_DIALECT,
 //          applyJsonMcpEnabled
 
-import { applyEdits, modify } from "jsonc-parser";
+// The ESM build: the package's UMD `main` loads `./impl/*` through a runtime
+// require the server bundle cannot follow, so the packaged backend fails to start.
+import { applyEdits, modify } from "jsonc-parser/lib/esm/main.js";
 
 export interface JsonMcpDialect {
   /** Name shown in the error a failed edit throws. */

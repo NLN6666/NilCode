@@ -11,7 +11,12 @@
 
 import type { AgentMcpProvider, AgentMcpServerDescriptor } from "@synara/contracts";
 import { redactMcpUrl, redactedMcpKeys } from "@synara/shared/mcp/redact";
-import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
+// ESM build for the server bundle; see jsonMcpDocument.ts.
+import {
+  type ParseError,
+  parse as parseJsonc,
+  printParseErrorCode,
+} from "jsonc-parser/lib/esm/main.js";
 import { createHash } from "node:crypto";
 import { parse as parseToml } from "smol-toml";
 
