@@ -1,11 +1,15 @@
 import { Effect, Option, Schema, SchemaIssue, SchemaTransformation, Struct } from "effect";
 import {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
-  ListProjectImportsResult,
+  ListProjectImportsWireResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 import {
   AntigravityModelOptions,
@@ -80,6 +84,8 @@ export const ORCHESTRATION_WS_METHODS = {
   settleTurnDispatch: "orchestration.settleTurnDispatch",
   importThread: "orchestration.importThread",
   listProjectImports: "orchestration.listProjectImports",
+  listProjectImportThreads: "orchestration.listProjectImportThreads",
+  findProjectImportSessions: "orchestration.findProjectImportSessions",
   importProject: "orchestration.importProject",
   loadProjectImportHistory: "orchestration.loadProjectImportHistory",
   regenerateThreadTitle: "orchestration.regenerateThreadTitle",
@@ -1696,7 +1702,11 @@ const ThreadForkCreateCommand = Schema.Struct({
   sidechatSourceThreadId: SidechatSourceThreadId,
   /** Fork from a specific turn: the source message the imported transcript ends at. */
   throughMessageId: Schema.optional(MessageId),
-  importedMessages: Schema.Array(ThreadHandoffImportedMessage),
+  /** Side chats can copy the complete stored transcript without uploading it over RPC. */
+  importedMessages: Schema.Union([
+    Schema.Array(ThreadHandoffImportedMessage),
+    Schema.Literal("source-thread"),
+  ]),
   createdAt: IsoDateTime,
 });
 
@@ -3574,7 +3584,15 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationImportThreadInput,
     output: OrchestrationImportThreadResult,
   },
-  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsResult },
+  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsWireResult },
+  listProjectImportThreads: {
+    input: ListProjectImportThreadsInput,
+    output: ListProjectImportThreadsResult,
+  },
+  findProjectImportSessions: {
+    input: FindProjectImportSessionsInput,
+    output: FindProjectImportSessionsResult,
+  },
   importProject: { input: ImportProjectInput, output: ImportProjectResult },
   loadProjectImportHistory: {
     input: LoadProjectImportHistoryInput,

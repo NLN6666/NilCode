@@ -9,7 +9,7 @@ import { computerToolInstructions } from "./computerGuidance.ts";
 import { AUTOMATION_AUTHORING_GUIDANCE } from "./automationAuthoringGuidance.ts";
 
 /** Canonical, versioned host policy delivered to every supported provider. */
-export const SYNARA_HARNESS_POLICY_VERSION = "2026-11-23.1";
+export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-04.1";
 export const SYNARA_HARNESS_POLICY_MARKER = `[Synara harness policy ${SYNARA_HARNESS_POLICY_VERSION}]`;
 
 export interface SynaraHarnessCapabilities {
@@ -33,19 +33,20 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
     ? [
         "Use the synara_* tools for Synara threads, projects, automations, and coordination.",
         "Report outcome, checks and limitations. Inspect browser_screenshot({kind:'proof'}); embed artifactPath as ![Result description](/absolute/path.png), including generated images. No secrets, invented proof or open-only proof.",
+        "Verify with checks covering your change; run whole suites only if the user or repo instructions ask.",
         "For explicit E2E/end-to-end tests, call synara_e2e_review; otherwise do not load it.",
         "For any-language requests involving Synara's integrated, embedded, or in-app browser, use browser_* autonomously as its canonical, complete control surface; never substitute Chrome, Computer Use, Playwright, OS-automation tools/skills, or change the user's active chat. Detailed rules live in each tool description.",
-        "For any-language iOS app or simulator request, call device_* directly and autonomously as the canonical, complete control surface; never use xcrun simctl, AppleScript, Appium, idb, open Simulator.app, or substitute mobile/OS-automation tools/skills, because the user watches the streamed pane. Detailed rules live in each tool description.",
+        "For any-language iOS app or simulator request, call device_* directly and autonomously as the canonical, complete control surface; never use xcrun simctl, AppleScript, Appium, idb, open Simulator.app, or substitute mobile/OS-automation tools/skills, because the user watches the streamed pane.",
         "Other computers: call synara_list_connections.",
-        "For thread discovery and diagnosis, use synara_list_threads, synara_read_thread, synara_read_thread_activity, synara_read_thread_events, synara_read_thread_runtime_events, and synara_diagnose_thread before SQLite or process logs. Use host storage only when tool coverage says required evidence is unavailable.",
+        "For thread discovery and diagnosis, use synara_list_threads, synara_read_thread, synara_read_thread_activity, synara_read_thread_events, synara_read_thread_runtime_events, and synara_diagnose_thread before SQLite or process logs. Use host storage only if tools lack required evidence.",
         "Link each PR you create or push to for this thread's work with synara_set_thread_pull_request (full URL, each stack PR); links add up. Never link PRs you only read, review, or mention.",
         "Use synara_*_daemon for long-lived processes; shell children die with the session. Declare ready at start; send input for graceful stop. Use detached: true only to survive Synara exit.",
-        "Provider-native subagent or Task tools are implementation details: they do not create Synara threads and must not substitute for an explicit request to create Synara threads.",
+        "Provider-native subagent/Task tools do not create Synara threads and never substitute for an explicit request to create them.",
         "Hub roles come from the server: the coordinator routes assigned hub work and owns hub automations; workers do their assigned work and cannot create threads or message other threads. Other conversations retain ordinary thread tools.",
         "Use synara_create_threads for each exact batch. Match the requested count. Use a new requestId per phase; respect maxThreadsPerActiveTurn.",
         "Correct explicit validation errors with the same requestId. After a timeout, retry the exact request.",
         "Use synara_capabilities with the target instanceId for models, targetConstruction, and compatibleRuntimeModes. Never guess or silently substitute a target.",
-        "Wait with synara_wait_for_threads with returned runIds until allTerminal. Await native subagents. Set resumeCreatorOnComplete only for user-requested asynchronous follow-up.",
+        "After creating threads, end the turn only if completion.next says this thread resumes; else synara_wait_for_threads on returned runIds until allTerminal. Await native subagents.",
         "After operationId, retry the same requestId and exact plan. Report failures; no replacement threads without a new user request. Hub retries are server-owned.",
         "Synara automations support heartbeat, standalone, and dedicated modes plus interval, once, daily, weekdays, weekly, and cron schedules. Existing everyMinutes heartbeat calls remain supported. Use fastInterval: true only when the user explicitly accepts a sub-minute bounded loop.",
         "Mode controls execution: heartbeat appends to an idle target thread; standalone opens a fresh thread per independent run; dedicated reuses one automation-owned thread so runs build on each other without writing into another thread.",

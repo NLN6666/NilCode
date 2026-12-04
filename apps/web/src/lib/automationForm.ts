@@ -263,10 +263,10 @@ function formatIntervalSchedule(
 ): string {
   return seconds % 60 === 0
     ? translate("automation:everyMin", {
-        amount: new Intl.NumberFormat(locale).format(seconds / 60),
+        amount: formatLocaleNumber(locale, seconds / 60),
       })
     : translate("automation:everySec", {
-        amount: new Intl.NumberFormat(locale).format(seconds),
+        amount: formatLocaleNumber(locale, seconds),
       });
 }
 
@@ -278,14 +278,14 @@ function formatIntervalCadence(
   if (seconds === 3600) return translate("automation:schedule_hourly");
   if (seconds % 3600 === 0)
     return translate("automation:everyH", {
-      amount: new Intl.NumberFormat(locale).format(seconds / 3600),
+      amount: formatLocaleNumber(locale, seconds / 3600),
     });
   if (seconds % 60 === 0)
     return translate("automation:everyM", {
-      amount: new Intl.NumberFormat(locale).format(seconds / 60),
+      amount: formatLocaleNumber(locale, seconds / 60),
     });
   return translate("automation:everyS", {
-    amount: new Intl.NumberFormat(locale).format(seconds),
+    amount: formatLocaleNumber(locale, seconds),
   });
 }
 
@@ -374,17 +374,17 @@ function formatIntervalCadenceLong(
   if (seconds === 3600) return translate("automation:schedule_hourly");
   if (seconds % 3600 === 0)
     return translate("automation:everyHours", {
-      amount: new Intl.NumberFormat(locale).format(seconds / 3600),
+      amount: formatLocaleNumber(locale, seconds / 3600),
     });
   if (seconds === 60) return translate("automation:everyMinute");
   if (seconds % 60 === 0)
     return translate("automation:everyMinutes", {
-      amount: new Intl.NumberFormat(locale).format(seconds / 60),
+      amount: formatLocaleNumber(locale, seconds / 60),
     });
   return seconds === 1
     ? translate("automation:everySecond")
     : translate("automation:everySeconds", {
-        amount: new Intl.NumberFormat(locale).format(seconds),
+        amount: formatLocaleNumber(locale, seconds),
       });
 }
 
@@ -418,27 +418,43 @@ export function formatNextRun(
   const minutes = Math.round(seconds / 60);
   if (minutes < 60)
     return translate(minutes === 1 ? "automation:inMinute" : "automation:inMinutes", {
-      amount: new Intl.NumberFormat(locale).format(minutes),
+      amount: formatLocaleNumber(locale, minutes),
       count: minutes,
     });
   const hours = Math.round(minutes / 60);
   if (hours < 24)
     return translate(hours === 1 ? "automation:inHour" : "automation:inHours", {
-      amount: new Intl.NumberFormat(locale).format(hours),
+      amount: formatLocaleNumber(locale, hours),
       count: hours,
     });
   const days = Math.round(hours / 24);
   return translate(days === 1 ? "automation:inDay" : "automation:inDays", {
-    amount: new Intl.NumberFormat(locale).format(days),
+    amount: formatLocaleNumber(locale, days),
     count: days,
   });
 }
 
+const localeNumberFormats = new Map<string, Intl.NumberFormat>();
+const localeWeekdayFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** Formats an integer for the given locale; formatters are cached per locale. */
+function formatLocaleNumber(locale: string, value: number): string {
+  let format = localeNumberFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale);
+    localeNumberFormats.set(locale, format);
+  }
+  return format.format(value);
+}
+
 export function weekdayLabel(value: number, locale: string): string {
   const day = Number.isInteger(value) && value >= 0 && value <= 6 ? value : 0;
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2026, 9, 4 + day)),
-  );
+  let format = localeWeekdayFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+    localeWeekdayFormats.set(locale, format);
+  }
+  return format.format(new Date(Date.UTC(2026, 9, 4 + day)));
 }
 
 // --- Thread automation lookups ---------------------------------------------
@@ -676,7 +692,7 @@ export function automationFastIntervalLimitMessage(
     (maxIterations === null || maxIterations > DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS)
   ) {
     return translate("automation:intervalsUnderOneMinuteNeedMaxIterationsSetTo", {
-      amount: new Intl.NumberFormat(locale).format(DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS),
+      amount: formatLocaleNumber(locale, DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS),
     });
   }
   return null;
@@ -803,7 +819,7 @@ export function automationNameError(
   if (!trimmed) return translate("automation:addAName");
   if (trimmed.length > AUTOMATION_NAME_MAX_LENGTH) {
     return translate("automation:nameMustBeCharactersOrFewer", {
-      amount: new Intl.NumberFormat(locale).format(AUTOMATION_NAME_MAX_LENGTH),
+      amount: formatLocaleNumber(locale, AUTOMATION_NAME_MAX_LENGTH),
     });
   }
   return null;
@@ -851,7 +867,7 @@ export function automationPromptError(
   if (!trimmed) return translate("automation:addAPrompt");
   if (trimmed.length > AUTOMATION_PROMPT_MAX_LENGTH) {
     return translate("automation:promptMustBeCharactersOrFewer", {
-      amount: new Intl.NumberFormat(locale).format(AUTOMATION_PROMPT_MAX_LENGTH),
+      amount: formatLocaleNumber(locale, AUTOMATION_PROMPT_MAX_LENGTH),
     });
   }
   return null;

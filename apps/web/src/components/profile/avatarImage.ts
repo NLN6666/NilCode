@@ -32,8 +32,10 @@ export class AvatarImageError extends Error {
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
-    reader.onerror = () => reject(new AvatarImageError("read-failed"));
+    reader.addEventListener("load", () =>
+      resolve(typeof reader.result === "string" ? reader.result : ""),
+    );
+    reader.addEventListener("error", () => reject(new AvatarImageError("read-failed")));
     reader.readAsDataURL(file);
   });
 }
@@ -41,8 +43,8 @@ function readFileAsDataUrl(file: File): Promise<string> {
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new AvatarImageError("not-readable"));
+    img.addEventListener("load", () => resolve(img));
+    img.addEventListener("error", () => reject(new AvatarImageError("not-readable")));
     img.src = src;
   });
 }

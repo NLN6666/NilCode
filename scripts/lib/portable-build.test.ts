@@ -24,6 +24,7 @@ function fixture() {
       "compactDatabase",
       "runtimeDependencySmoke",
       "languageWorker",
+      "editorDiscoveryWorker",
     ].map((name) => `apps/server/dist/${name}.mjs`),
     "apps/server/dist/client/index.html",
     "apps/server/dist/device-helper/build.sh",
@@ -44,6 +45,16 @@ describe("portable release outputs", () => {
       verifyPortableBuild(root, commit, JSON.parse(JSON.stringify(manifest)), {}),
     ).not.toThrow();
   });
+  it.each(["languageWorker", "editorDiscoveryWorker"])(
+    "rejects a portable server without %s",
+    (worker) => {
+      const root = fixture();
+      rmSync(join(root, `apps/server/dist/${worker}.mjs`));
+      expect(() => portableBuildManifest(root, commit, {})).toThrow(
+        `Missing portable build output: apps/server/dist/${worker}.mjs`,
+      );
+    },
+  );
   it("rejects stale source, lockfile, publisher and Vite settings", () => {
     const root = fixture();
     const manifest = portableBuildManifest(root, commit, {});

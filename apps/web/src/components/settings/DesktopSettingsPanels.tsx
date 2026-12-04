@@ -14,7 +14,7 @@ import {
 } from "@synara/contracts";
 import { appSnapShortcutLabels } from "@synara/shared/appSnapShortcut";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
@@ -83,7 +83,7 @@ export function NotificationsSettingsPanel({
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
   const [browserNotificationPermission, setBrowserNotificationPermission] = useState(
-    readBrowserNotificationPermissionState(),
+    readBrowserNotificationPermissionState,
   );
 
   useEffect(() => {
@@ -279,7 +279,7 @@ function LocalAppSnapSettingsPanel({
   const { t } = useTranslation();
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
   const [openGuidePane, setOpenGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
-  const appSnapRequestGuardRef = useRef(createLatestAppSnapRequestGuard());
+  const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
@@ -315,7 +315,7 @@ function LocalAppSnapSettingsPanel({
   }, []);
 
   async function setAppSnapEnabled(nextEnabled: boolean) {
-    const requestGuard = appSnapRequestGuardRef.current;
+    const requestGuard = appSnapRequestGuard;
     const requestId = requestGuard.begin();
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge) {
@@ -515,7 +515,8 @@ function LeaveBetaDialog({
 
   async function leave() {
     setPending(true);
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       const result = await onLeave(canMoveToTrash && moveToTrash).catch(
         (error: unknown): DesktopBetaActionResult => ({
           ok: false,
@@ -530,9 +531,9 @@ function LeaveBetaDialog({
         });
         onOpenChange(false);
       }
-    } finally {
+    })().finally(() => {
       setPending(false);
-    }
+    });
   }
 
   return (
@@ -619,7 +620,8 @@ export function BetaChannelSettingsPanel({ active }: { readonly active: boolean 
 
   async function copyDataAndLaunch() {
     setActionPending("copy");
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       const result = await betaBridge!.importAndLaunch();
       if (!result.ok) {
         toastManager.add({
@@ -635,14 +637,15 @@ export function BetaChannelSettingsPanel({ active }: { readonly active: boolean 
         description: t("settings:betaIsCopyingYourProjectsSettingsAndProviderSign"),
       });
       refresh();
-    } finally {
+    })().finally(() => {
       setActionPending(null);
-    }
+    });
   }
 
   async function launchBeta() {
     setActionPending("open");
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       const result = await betaBridge!.launch();
       if (!result.ok) {
         toastManager.add({
@@ -652,14 +655,15 @@ export function BetaChannelSettingsPanel({ active }: { readonly active: boolean 
         });
       }
       refresh();
-    } finally {
+    })().finally(() => {
       setActionPending(null);
-    }
+    });
   }
 
   async function installBeta() {
     setActionPending("install");
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       const result = await betaBridge!.install();
       if (!result.ok) {
         toastManager.add({
@@ -669,9 +673,9 @@ export function BetaChannelSettingsPanel({ active }: { readonly active: boolean 
         });
       }
       refresh();
-    } finally {
+    })().finally(() => {
       setActionPending(null);
-    }
+    });
   }
 
   async function openStableDownloadPage() {

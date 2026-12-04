@@ -199,7 +199,7 @@ export function buildSettingsSkillGroups(
       } satisfies SettingsSkillGroup;
     })
     .filter((group): group is SettingsSkillGroup => group !== null)
-    .sort((left, right) => left.displayName.localeCompare(right.displayName));
+    .toSorted((left, right) => left.displayName.localeCompare(right.displayName));
 }
 
 export function buildSettingsSkillSectionsFromGroups(
@@ -216,7 +216,7 @@ export function buildSettingsSkillSectionsFromGroups(
       ...sectionTitle(key),
       groups,
     }))
-    .sort((left, right) => sectionRank(left.key) - sectionRank(right.key));
+    .toSorted((left, right) => sectionRank(left.key) - sectionRank(right.key));
 }
 
 /** Groups reduced to the skill/provider pairs their row switch governs. */

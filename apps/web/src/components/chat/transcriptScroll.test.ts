@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { ANCHOR_SLIDE_DURATION_MS, anchorSlideOffsetPx } from "./transcriptScroll";
 
-describe("anchorSlideOffsetPx", () => {
-  const glide = (elapsedMs: number) => anchorSlideOffsetPx({ fromPx: 900, toPx: 20, elapsedMs });
+const glide = (elapsedMs: number) => anchorSlideOffsetPx({ fromPx: 900, toPx: 20, elapsedMs });
 
+describe("anchorSlideOffsetPx", () => {
   it("starts at the sent message's original offset and lands exactly on the anchor", () => {
     expect(glide(0)).toBe(900);
     expect(glide(ANCHOR_SLIDE_DURATION_MS)).toBe(20);

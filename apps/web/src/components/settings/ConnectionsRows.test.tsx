@@ -88,9 +88,16 @@ function renderHostRow(input: {
   );
 }
 
+function renderTrustedDeviceRow(device: RemoteTrustedDevice) {
+  return renderToStaticMarkup(<TrustedDeviceRow device={device} busy={false} onRevoke={vi.fn()} />);
+}
+
+function renderDeviceRow(device: AccountDevice, busy = false) {
+  return renderToStaticMarkup(<DeviceRow device={device} busy={busy} onRevoke={vi.fn()} />);
+}
+
 describe("TrustedDeviceRow", () => {
-  const render = (device: RemoteTrustedDevice) =>
-    renderToStaticMarkup(<TrustedDeviceRow device={device} busy={false} onRevoke={vi.fn()} />);
+  const render = renderTrustedDeviceRow;
 
   it("shows when the device last connected and offers to revoke access", () => {
     const html = render(
@@ -163,8 +170,7 @@ describe("HostRow", () => {
 });
 
 describe("DeviceRow", () => {
-  const render = (device: AccountDevice, busy = false) =>
-    renderToStaticMarkup(<DeviceRow device={device} busy={busy} onRevoke={vi.fn()} />);
+  const render = renderDeviceRow;
 
   it("renders the device name and when it was last used", () => {
     const html = render(

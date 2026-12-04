@@ -1254,5 +1254,21 @@
   "toolsRunning_one": "{{value0}} en ejecución",
   "toolsRunning_other": "{{value0}} en ejecución",
   "ranTool_one": "ejecutó {{count}} llamada a herramienta",
-  "ranTool_other": "ejecutó {{count}} llamadas a herramientas"
+  "ranTool_other": "ejecutó {{count}} llamadas a herramientas",
+  "delegatedThreads_title": "Conversaciones",
+  "delegatedThreads_count_one": "{{count}} conversación",
+  "delegatedThreads_count_other": "{{count}} conversaciones",
+  "delegatedThreads_needsYou": "{{count}} te necesitan",
+  "delegatedThreads_running": "{{count}} en ejecución",
+  "delegatedThreads_failed": "{{count}} con errores",
+  "delegatedThreads_stopped": "{{count}} detenidas",
+  "delegatedThreads_done": "{{count}} completadas",
+  "delegatedThreads_onHost": "En {{host}}",
+  "delegatedThreads_review": "Revisar",
+  "delegatedThreads_reviewThread": "Revisar {{title}}",
+  "delegatedThreadStatus_needsYou": "Te necesita",
+  "delegatedThreadStatus_running": "En ejecución",
+  "delegatedThreadStatus_failed": "Con errores",
+  "delegatedThreadStatus_stopped": "Detenida",
+  "delegatedThreadStatus_done": "Completada"
 }

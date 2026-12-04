@@ -183,7 +183,9 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
       }
       // ResizeObserver callbacks run after layout but before paint, so the
       // correction below lands in the same frame as the size change.
-      observerRef.current ??= new ResizeObserver((entries) => closeOverlaps(entries));
+      if (observerRef.current == null) {
+        observerRef.current = new ResizeObserver((entries) => closeOverlaps(entries));
+      }
       const observer = observerRef.current;
       observedRowHeightsRef.current.delete(element);
       observer.observe(element, { box: "border-box" });

@@ -34,7 +34,6 @@ function BrowserElementChip({
       <TooltipTrigger
         render={
           <AttachmentCard
-            size="sm"
             icon={<CursorClickIcon className="size-3" />}
             title={label}
             subtitle={<span className="truncate">{formatBrowserElementPreview(element)}</span>}

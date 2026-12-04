@@ -15,6 +15,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { useAccount } from "~/hooks/useAccount";
 import { useTranslation } from "~/i18n";
+import { useNowMs } from "~/hooks/useNowMs";
 import { reportRemoteAccessAllowed } from "~/hooks/useDesktopKeepAwake";
 import { useDevices, useHosts, useHostSessions } from "~/hooks/useHosts";
 import { useRemoteHostState } from "~/hooks/useRemoteHostState";
@@ -49,6 +50,26 @@ function confirmAction(message: string): Promise<boolean> {
   return (readNativeApi() ?? ensureNativeApi()).dialogs.confirm(message);
 }
 
+function showAccountActionError(title: string, cause: unknown) {
+  return toastManager.add({
+    type: "error",
+    title,
+    description: accountErrorMessage(cause, "Try again in a moment."),
+  });
+}
+
+// Kept at module scope: a `throw` inside a component's try/catch makes React
+// Compiler skip the whole component.
+async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
+  const result = await readHostsApi()?.remoteAccess?.({
+    operation: "revoke-account-sessions",
+    deviceId,
+  });
+  if (result?.kind !== "account-sessions-revoked")
+    throw new Error("Account session revocation is unavailable.");
+  return result;
+}
+
 /** Rendered only when signed in with remote connections available. */
 export function ConnectionsThisComputer({
   computerNoun,
@@ -64,6 +85,8 @@ export function ConnectionsThisComputer({
   const localizedComputerNoun =
     computerNoun === "Mac" ? computerNoun : t("settings:connections_computerNoun");
   const { state, loadError, refresh } = useRemoteHostState();
+  // Re-checks invitation expiry between polls; Date.now() in render is impure.
+  const nowMs = useNowMs(true, 30_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [allowOverride, setAllowOverride] = useState<boolean | null>(null);
@@ -80,14 +103,17 @@ export function ConnectionsThisComputer({
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await callRemoteAccess(request);
-      await refresh();
-    } catch (cause) {
-      setError(remoteAccessErrorMessage(cause, failure));
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
+      try {
+        await callRemoteAccess(request);
+        await refresh();
+      } catch (cause) {
+        setError(remoteAccessErrorMessage(cause, failure));
+      }
+    })().finally(() => {
       setBusy(false);
-    }
+    });
   };
 
   const setAllow = async (enabled: boolean) => {
@@ -128,7 +154,7 @@ export function ConnectionsThisComputer({
   };
 
   const devices = activeTrustedDevices(state);
-  const pending = pendingApprovals(state, Date.now());
+  const pending = pendingApprovals(state, nowMs);
   const allowChecked = allowOverride ?? allowConnections ?? true;
 
   return (
@@ -284,13 +310,6 @@ function AccountAdvanced() {
     ? (remote.hosts.find((host) => host.id === remote.enrollment?.host?.id) ?? null)
     : null;
 
-  const fail = (title: string, cause: unknown) =>
-    toastManager.add({
-      type: "error",
-      title,
-      description: accountErrorMessage(cause, "Try again in a moment."),
-    });
-
   const unlink = async () => {
     if (
       !(await confirmAction(
@@ -306,7 +325,7 @@ function AccountAdvanced() {
         description: "This machine is no longer reachable from your other devices.",
       });
     } catch (cause) {
-      fail("Could not unlink this machine", cause);
+      showAccountActionError("Could not unlink this machine", cause);
     }
   };
 
@@ -326,7 +345,7 @@ function AccountAdvanced() {
           "New connections are blocked. Offline hosts may retain existing sessions until authorization expires.",
       });
     } catch (cause) {
-      fail("Could not revoke device", cause);
+      showAccountActionError("Could not revoke device", cause);
     }
   };
 
@@ -338,19 +357,14 @@ function AccountAdvanced() {
     )
       return;
     try {
-      const result = await readHostsApi()?.remoteAccess?.({
-        operation: "revoke-account-sessions",
-        deviceId: device.id,
-      });
-      if (result?.kind !== "account-sessions-revoked")
-        throw new Error("Account session revocation is unavailable.");
+      const result = await revokeAccountSessions(device.id);
       toastManager.add({
         type: result.pending ? "warning" : "success",
         title: result.pending ? "Sign-out delivery pending" : "Account sessions signed out",
         description: `${result.confirmed} confirmed; ${result.pending} awaiting the identity provider. ${result.pending ? "You can retry this action." : "The device key is unchanged."}`,
       });
     } catch (cause) {
-      fail("Could not sign out account sessions", cause);
+      showAccountActionError("Could not sign out account sessions", cause);
     }
   };
 
@@ -369,7 +383,7 @@ function AccountAdvanced() {
         description: "The remote connection was closed.",
       });
     } catch (cause) {
-      fail("Could not end session", cause);
+      showAccountActionError("Could not end session", cause);
     }
   };
 
@@ -405,7 +419,7 @@ function AccountAdvanced() {
                     void remote.setDiscoverable
                       .mutateAsync({ hostId: localHost.id, discoverable })
                       .catch((cause: unknown) =>
-                        fail(
+                        showAccountActionError(
                           discoverable ? "Could not share host" : "Could not stop sharing host",
                           cause,
                         ),

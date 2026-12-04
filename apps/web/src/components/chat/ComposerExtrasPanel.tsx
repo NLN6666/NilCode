@@ -55,7 +55,7 @@ const ROW_ADVISOR_OFF = "extras:advisor:off";
 const ROW_BACK = "extras:back";
 const WINDOW_ROW_PREFIX = "extras:window:";
 
-const CHECK = <CheckIcon className="size-3.5 text-foreground/70" />;
+const CHECK = <CheckIcon className="size-3.5 text-muted-foreground" />;
 
 function windowGlyph(entry: DesktopAppSnapWindowEntry): ReactNode {
   return entry.appIconDataUrl ? (
@@ -154,8 +154,8 @@ export function ComposerExtrasPanel(props: {
                               type="button"
                               aria-label={t("chat:chooseAnotherWindow")}
                               className={cn(
-                                "-mr-1 flex size-5 items-center justify-center rounded-md text-muted-foreground/60 transition-colors",
-                                "hover:bg-[var(--color-background-button-secondary)] hover:text-foreground/80",
+                                "-mr-1 flex size-5 items-center justify-center rounded-md text-[var(--color-text-foreground-tertiary)] transition-colors",
+                                "hover:bg-[var(--color-background-button-secondary)] hover:text-muted-foreground",
                               )}
                               onClick={(event) => {
                                 event.stopPropagation();
@@ -395,6 +395,7 @@ export function ComposerExtrasPanel(props: {
       <input
         id={inputId}
         ref={fileInputRef}
+        aria-label={t("chat:filesAndFolders")}
         data-testid="composer-file-input"
         type="file"
         multiple

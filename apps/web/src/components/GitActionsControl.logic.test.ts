@@ -677,6 +677,12 @@ describe("resolveCreatePrDialogExecution", () => {
   });
 });
 
+function commitDialogActionsById(context: Parameters<typeof resolveCommitDialogActions>[0]) {
+  return Object.fromEntries(
+    resolveCommitDialogActions(context).map((action) => [action.id, action]),
+  );
+}
+
 describe("resolveCommitDialogActions", () => {
   const baseContext = {
     isBusy: false,
@@ -692,11 +698,9 @@ describe("resolveCommitDialogActions", () => {
       deletions: 1,
     },
   });
-  const byId = (context: Parameters<typeof resolveCommitDialogActions>[0]) =>
-    Object.fromEntries(resolveCommitDialogActions(context).map((action) => [action.id, action]));
 
   it("offers commit, commit & push, and PR on a dirty feature branch", () => {
-    const actions = byId({
+    const actions = commitDialogActionsById({
       context: { ...baseContext, gitStatus: dirtyStatus },
       hasFileSelection: true,
     });
@@ -718,7 +722,7 @@ describe("resolveCommitDialogActions", () => {
   });
 
   it("blocks every commit row while all files are excluded", () => {
-    const actions = byId({
+    const actions = commitDialogActionsById({
       context: { ...baseContext, gitStatus: dirtyStatus },
       hasFileSelection: false,
     });
@@ -731,7 +735,7 @@ describe("resolveCommitDialogActions", () => {
   });
 
   it("collapses the push row to a pure push on a clean branch that is ahead", () => {
-    const actions = byId({
+    const actions = commitDialogActionsById({
       context: { ...baseContext, gitStatus: status({ aheadCount: 2 }) },
       hasFileSelection: true,
     });
@@ -744,7 +748,7 @@ describe("resolveCommitDialogActions", () => {
   });
 
   it("explains why commit & push is blocked behind upstream", () => {
-    const actions = byId({
+    const actions = commitDialogActionsById({
       context: {
         ...baseContext,
         gitStatus: status({ hasWorkingTreeChanges: true, behindCount: 1 }),
@@ -757,7 +761,7 @@ describe("resolveCommitDialogActions", () => {
   });
 
   it("uses the commit & push reason for the default-branch push menu item", () => {
-    const actions = byId({
+    const actions = commitDialogActionsById({
       context: {
         ...baseContext,
         isDefaultBranch: true,

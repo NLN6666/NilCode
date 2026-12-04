@@ -54,14 +54,15 @@ function railAccountSwitches(markup: string): string[] {
 
 describe("ProviderUsageSettingsPanel", () => {
   it("does not let globally disabled saved accounts use the visible account limit", () => {
-    appSettings.disabledProviders = ["codex", "claudeAgent"];
-    appSettings.railUsageProviders = ["codex", "claudeAgent"];
+    const saved = ["codex", "claudeAgent", "cursor", "antigravity"];
+    appSettings.disabledProviders = saved;
+    appSettings.railUsageProviders = saved;
     try {
       const markup = render([]);
       const switches = railAccountSwitches(markup);
       expect(switches.length).toBeGreaterThan(2);
       expect(switches.every((control) => !/\sdata-disabled=/u.test(control))).toBe(true);
-      expect(appSettings.railUsageProviders).toEqual(["codex", "claudeAgent"]);
+      expect(appSettings.railUsageProviders).toEqual(saved);
     } finally {
       appSettings.disabledProviders = [];
       appSettings.railUsageProviders = [];

@@ -146,14 +146,13 @@ function readModelQueryEnabled(provider: ProviderKind): boolean | undefined {
   return call ? (call[0] as QueryOptionsLike).enabled : undefined;
 }
 
-function foregroundEffectCalls(): Array<[unknown, [readonly unknown[], boolean]]> {
-  return mocks.useEffect.mock.calls.filter(
-    (call): call is [unknown, [readonly unknown[], boolean]] => {
-      const deps = call[1];
-      const key = deps?.[0];
-      return Array.isArray(key) && key[0] === "provider-discovery" && key[1] === "models";
-    },
-  );
+// The foreground effect keys on the selected models query hash (`hashKey(queryKey)`).
+function foregroundEffectCalls(): Array<[unknown, [string, boolean]]> {
+  return mocks.useEffect.mock.calls.filter((call): call is [unknown, [string, boolean]] => {
+    const deps = call[1];
+    const hash = deps?.[0];
+    return typeof hash === "string" && hash.startsWith('["provider-discovery","models"');
+  });
 }
 
 beforeEach(() => {

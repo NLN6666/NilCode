@@ -7,7 +7,7 @@ describe("buildAcpSpawnProcessEnv", () => {
   it("never restores another provider's credential into Antigravity's prepared environment", () => {
     const spawn = buildAntigravityAcpSpawnInput(
       {
-        environment: { GEMINI_API_KEY: "selected-gemini" },
+        baseEnvironment: { GEMINI_API_KEY: "selected-gemini" },
       },
       "/repo",
     );

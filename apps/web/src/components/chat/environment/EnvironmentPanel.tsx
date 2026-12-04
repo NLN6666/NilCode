@@ -66,6 +66,7 @@ import {
 } from "./EnvironmentSidechatsSection";
 import { EnvironmentNotesSection } from "./EnvironmentNotesSection";
 import { EnvironmentBackgroundTasksSection } from "./EnvironmentBackgroundTasksSection";
+import { EnvironmentDelegatedThreadsSection } from "./EnvironmentDelegatedThreadsSection";
 import { EnvironmentSubagentsSection } from "./EnvironmentSubagentsSection";
 import { useThreadBackgroundTasks } from "../useThreadBackgroundTasks";
 import type { EnvironmentSubagentRoster } from "./EnvironmentSubagentsSection.logic";
@@ -196,6 +197,8 @@ export interface EnvironmentPanelProps {
   onOpenAutomation: (definition: AutomationDefinition) => void;
   /** Open the repository URL in the in-app browser panel. */
   onOpenGithubRepository?: (url: string) => void;
+  /** Open a thread this chat created (the Threads section). */
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
   /** Scroll the transcript to a pinned message. */
   onJumpToPinnedMessage: (messageId: MessageId) => void;
   /** Toggle a pinned message's done state (strikethrough; stays pinned). */
@@ -284,6 +287,7 @@ export function EnvironmentPanel({
   onToggleDiff,
   onOpenAutomation,
   onOpenGithubRepository,
+  onOpenThread,
   onJumpToPinnedMessage,
   onTogglePinnedMessageDone,
   onUnpinMessage,
@@ -497,6 +501,17 @@ export function EnvironmentPanel({
                     : t("chat:anErrorOccurredWhileDeletingTheSideChat"),
               });
             });
+          }}
+        />
+      ) : null}
+
+      {/* Read only while the panel is open, like the background tasks below. */}
+      {open && activeThreadId && onOpenThread ? (
+        <EnvironmentDelegatedThreadsSection
+          creatorThreadId={activeThreadId}
+          onOpenThread={(threadId) => {
+            onOpenThread(threadId);
+            onClose();
           }}
         />
       ) : null}

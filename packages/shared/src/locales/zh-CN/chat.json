@@ -1254,5 +1254,21 @@
   "toolsRunning_one": "{{value0}} 项正在运行",
   "toolsRunning_other": "{{value0}} 项正在运行",
   "ranTool_one": "已运行 {{count}} 次工具调用",
-  "ranTool_other": "已运行 {{count}} 次工具调用"
+  "ranTool_other": "已运行 {{count}} 次工具调用",
+  "delegatedThreads_title": "对话",
+  "delegatedThreads_count_one": "{{count}} 个对话",
+  "delegatedThreads_count_other": "{{count}} 个对话",
+  "delegatedThreads_needsYou": "{{count}} 个需要你处理",
+  "delegatedThreads_running": "{{count}} 个运行中",
+  "delegatedThreads_failed": "{{count}} 个失败",
+  "delegatedThreads_stopped": "{{count}} 个已停止",
+  "delegatedThreads_done": "{{count}} 个已完成",
+  "delegatedThreads_onHost": "在 {{host}} 上",
+  "delegatedThreads_review": "查看",
+  "delegatedThreads_reviewThread": "查看 {{title}}",
+  "delegatedThreadStatus_needsYou": "需要你处理",
+  "delegatedThreadStatus_running": "运行中",
+  "delegatedThreadStatus_failed": "失败",
+  "delegatedThreadStatus_stopped": "已停止",
+  "delegatedThreadStatus_done": "已完成"
 }

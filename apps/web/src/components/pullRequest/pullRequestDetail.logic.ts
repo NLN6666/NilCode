@@ -193,8 +193,10 @@ export function describePullRequestChecksBrief(
   translate: typeof defaultTranslate,
 ): { tone: "success" | "failure" | "pending" | "none"; label: string } {
   if (checks.length === 0) return { tone: "none", label: translate("git:noChecks") };
-  const count = (...statuses: string[]) =>
-    checks.filter((check) => statuses.includes(check.status)).length;
+  const count = (...statuses: string[]) => {
+    const wanted = new Set(statuses);
+    return checks.filter((check) => wanted.has(check.status)).length;
+  };
   const failing = count("failure", "cancelled");
   const pending = count("pending");
   const successful = count("success");

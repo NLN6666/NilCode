@@ -210,8 +210,26 @@ export function capOpenWorkEntryRenderChunks(
   };
 }
 
-// Entries a standalone work row lists. Thread-creation and canvas milestones belong to the
-// end-of-turn recap; handoff dividers and turn failures render on their own.
+// The thread creations among a row's work entries, once per operation. Each renders as a
+// live card in the row that holds it: while the turn runs, after it stops, and in a
+// standalone work row when no assistant message follows the call.
+export function synaraThreadCreationsOf(
+  entries: ReadonlyArray<WorkLogEntry>,
+): NonNullable<WorkLogEntry["synaraThreadCreation"]>[] {
+  return [
+    ...new Map(
+      entries.flatMap((entry) =>
+        entry.synaraThreadCreation
+          ? [[entry.synaraThreadCreation.operationId, entry.synaraThreadCreation] as const]
+          : [],
+      ),
+    ).values(),
+  ];
+}
+
+// Entries a standalone work row lists. Thread-creation milestones render as their card;
+// canvas milestones belong to the end-of-turn recap; handoff dividers and turn failures
+// render on their own.
 export function standaloneWorkGroupListEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkLogEntry[] {
@@ -393,7 +411,9 @@ export function isWorkRowYieldedToLiveToolCall(
     row.kind === "work" &&
     liveToolCall !== null &&
     row.id === liveToolCall.groupId &&
-    row.groupedEntries.every((entry) => !entry.providerHandoff && !entry.turnFailure) &&
+    row.groupedEntries.every(
+      (entry) => !entry.providerHandoff && !entry.turnFailure && !entry.synaraThreadCreation,
+    ) &&
     withoutLiveToolCallRun(
       standaloneWorkGroupListEntries(row.groupedEntries),
       liveToolCall.chunkId,
@@ -1067,27 +1087,28 @@ export function buildTurnDiffSummaryByAssistantMessageId(input: {
   return byMessageId;
 }
 
+const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
+  if (
+    summary.files.length === 0 ||
+    summary.status === "missing" ||
+    summary.status === "error" ||
+    summary.checkpointRef === undefined ||
+    summary.checkpointRef.startsWith("provider-diff:")
+  ) {
+    return [];
+  }
+  return (
+    summary.checkpointTurnCounts ??
+    (summary.checkpointTurnCount === undefined ? [] : [summary.checkpointTurnCount])
+  );
+};
+
 // Keeps multi-turn provider responses from losing earlier "Files changed" rows
 // when several turn-diff summaries anchor to the same final assistant message.
 function mergeTurnDiffSummaries(
   existing: TurnDiffSummary | undefined,
   next: TurnDiffSummary,
 ): TurnDiffSummary {
-  const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
-    if (
-      summary.files.length === 0 ||
-      summary.status === "missing" ||
-      summary.status === "error" ||
-      summary.checkpointRef === undefined ||
-      summary.checkpointRef.startsWith("provider-diff:")
-    ) {
-      return [];
-    }
-    return (
-      summary.checkpointTurnCounts ??
-      (summary.checkpointTurnCount === undefined ? [] : [summary.checkpointTurnCount])
-    );
-  };
   if (!existing) {
     const checkpointTurnCounts = checkpointTurnCountsFor(next);
     return { ...next, checkpointTurnCounts };
@@ -1244,6 +1265,11 @@ export function isStandaloneWorkEntry(
   );
 }
 
+const groupedEntriesEqual = (
+  left: ReadonlyArray<WorkLogEntry>,
+  right: ReadonlyArray<WorkLogEntry>,
+) => left.length === right.length && left.every((entry, index) => entry === right[index]);
+
 // Derives transcript rows from timeline entries while keeping live narration and
 // tool rows in visual chronology. Work already waiting when assistant text
 // arrives renders above that text; trailing work renders below it.
@@ -1294,11 +1320,6 @@ export function deriveMessagesTimelineRows(input: {
   const lastUserMessageEntryIndex = input.timelineEntries.findLastIndex(
     (entry) => entry.kind === "message" && entry.message.role === "user",
   );
-
-  const groupedEntriesEqual = (
-    left: ReadonlyArray<WorkLogEntry>,
-    right: ReadonlyArray<WorkLogEntry>,
-  ) => left.length === right.length && left.every((entry, index) => entry === right[index]);
 
   const appendWorkEntriesToPreviousAssistant = (
     groupedEntries: WorkLogEntry[],
@@ -1823,6 +1844,12 @@ function findTailTerminalAssistantMessageId(
   return null;
 }
 
+const collectWorkItems = (entries: ReadonlyArray<WorkLogEntry>, into: CollapsedTurnItem[]) => {
+  for (const entry of entries) {
+    into.push({ kind: "work", id: entry.id, entry });
+  }
+};
+
 // Post-pass: collapse each *settled* turn into a single turn header
 // disclosure on the turn's terminal assistant message. Unlike a per-message
 // collapse, this folds every non-terminal assistant narration (preambles) AND
@@ -1845,12 +1872,6 @@ function collapseSettledTurns(
   const lastTerminalAssistantMessageId = activeTurnInProgress
     ? findTailTerminalAssistantMessageId(rows, terminalAssistantMessageIds)
     : null;
-
-  const collectWorkItems = (entries: ReadonlyArray<WorkLogEntry>, into: CollapsedTurnItem[]) => {
-    for (const entry of entries) {
-      into.push({ kind: "work", id: entry.id, entry });
-    }
-  };
 
   for (let pass = rows.length - 1; pass >= 0; pass -= 1) {
     const row = rows[pass]!;
@@ -2094,7 +2115,7 @@ function collapseSettledTurns(
     }
 
     if (connectorProposalIds.length > 0) {
-      row.connectorProposalIds = [...new Set(connectorProposalIds.reverse())];
+      row.connectorProposalIds = [...new Set(connectorProposalIds.toReversed())];
     }
 
     if (!options.collapseWork) {
