@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLanguagePreference, t } from "~/i18n";
 import {
   deriveFriendlyCommandTarget,
@@ -17,6 +17,11 @@ import {
 } from "./toolCallLabel";
 
 const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
+
+// The English assertions below read the global language; pin it per test and restore the
+// system preference so neither the host locale nor a Spanish case can leak across tests.
+beforeEach(() => setLanguagePreference("en"));
+afterEach(() => setLanguagePreference("system"));
 
 describe("localized tool presentation", () => {
   it("derives English cache titles while the same UI presentations use Spanish", () => {
