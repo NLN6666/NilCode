@@ -30,6 +30,7 @@
   "editor_chatLabel": "聊天",
   "share_copy": "复制",
   "toolCallDetails_diffSection": "差异",
+  "toolCallDetails_diffUnavailable": "差异不可用：无法将此次编辑定位到文件中。",
   "plan_badge": "计划",
   "test": "测试",
   "schedule_time": "时间",

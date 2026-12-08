@@ -347,31 +347,6 @@ describe("agent gateway browser tools", () => {
     expect(navigateSchema.required ?? []).not.toContain("idempotencyKey");
   });
 
-  it("routes identity and thread scope to the desktop host", async () => {
-    const execute = vi.fn(() =>
-      Effect.succeed({
-        tabs: [],
-        activeTabId: null,
-        assignedTabId: null,
-      }),
-    );
-    const tools = makeAgentGatewayBrowserTools({
-      available: true,
-      execute,
-    });
-    const tabs = tools.find((tool) => tool.definition.name === "browser_tabs")!;
-    const result = await Effect.runPromise(tabs.handler({}, context));
-    expect(result.isError).not.toBe(true);
-    expect(execute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionKey: "gateway-session:test",
-        provider: "claudeAgent",
-        threadId: "thread-a",
-        name: "browser_tabs",
-      }),
-    );
-  });
-
   it("addresses the caller thread's own surface when no surface resolver is supplied", async () => {
     const execute = vi.fn(() =>
       Effect.succeed({

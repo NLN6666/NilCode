@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { setLanguagePreference } from "~/i18n";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { makeActivity } from "../../storeTestFixtures";
+import { USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME } from "./chatTypography";
 import { deriveWorkLogEntries, type WorkLogEntry } from "../../workLog";
 import type { TimelineEntry } from "../../session-logic";
 
@@ -1974,7 +1975,7 @@ describe("MessagesTimeline", () => {
     // timeline no longer has a compact check-in row, so the prompt renders as
     // a normal user bubble.
     expect(markup).not.toContain("Coordinator check-in");
-    expect(markup).toContain("--app-user-message-background");
+    expect(markup).toContain(USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME);
     expect(markup).toContain("Sent via Automation");
   });
 

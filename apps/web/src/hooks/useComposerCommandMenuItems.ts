@@ -497,6 +497,7 @@ export interface ComposerCommandMenuInput {
   canOfferForkCommand: boolean;
   canOfferSideCommand: boolean;
   canOfferExportCommand: boolean;
+  canOfferDesignCommand: boolean;
   surfaceAppSlashCommands?: ReadonlySet<string>;
   /** Empty on surfaces that do not offer `&` references (the kanban composer, for now). */
   mcpTools?: readonly AgentMcpToolDescriptor[];
@@ -539,6 +540,7 @@ export function buildComposerCommandMenuItems(
     canOfferForkCommand,
     canOfferSideCommand,
     canOfferExportCommand,
+    canOfferDesignCommand,
     surfaceAppSlashCommands,
     mcpTools = EMPTY_MCP_TOOLS,
     mcpToolErrors = EMPTY_MCP_TOOL_ERRORS,
@@ -690,6 +692,7 @@ export function buildComposerCommandMenuItems(
       canOfferForkCommand,
       canOfferSideCommand,
       canOfferExportCommand,
+      canOfferDesignCommand,
       providerNativeCommandNames: providerNativeCommands.map((command) => command.name),
     });
     const visibleAppCommands = surfaceAppSlashCommands
@@ -715,6 +718,7 @@ export function buildComposerCommandMenuItems(
       rename: translate("common:regenerateThisThreadTitleOrSetAnExactTitle"),
       feedback: translate("common:sendFeedbackToTheSynaraTeam"),
       automation: translate("common:createAScheduledAutomationFromThisPrompt"),
+      design: translate("common:makeANewSynaraDesignFromABrief"),
     } satisfies Record<ComposerSlashCommand, string>;
     const builtInItems = filterComposerSlashCommands(
       composerTrigger.query,

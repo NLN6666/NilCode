@@ -10,6 +10,7 @@ import {
   WorkspaceFrameNavigation,
   useWorkspaceSidebarControls,
 } from "../components/hosts/WorkspacePanels";
+import { RemoteThreadHandoffProvider } from "../components/hosts/RemoteThreadHandoffDialog";
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
@@ -658,7 +659,9 @@ function ChatRouteLayout() {
       transparentSurface={isRailLayout}
       resizable={THREAD_SIDEBAR_RESIZABLE}
     >
-      <ThreadSidebar />
+      <RemoteThreadHandoffProvider>
+        <ThreadSidebar />
+      </RemoteThreadHandoffProvider>
     </Sidebar>
   );
 

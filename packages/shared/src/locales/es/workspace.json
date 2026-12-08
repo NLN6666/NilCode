@@ -49,6 +49,7 @@
   "editor_chatLabel": "Chat",
   "share_copy": "Copiar",
   "toolCallDetails_diffSection": "Diff",
+  "toolCallDetails_diffUnavailable": "Diferencia no disponible: no se pudo ubicar la edición en el archivo.",
   "docs": "Documentación",
   "fork": "Bifurcar",
   "grid": "Cuadrícula",

@@ -579,8 +579,10 @@ export function providerModelsQueryOptions(input: {
   enabled?: boolean;
   priority?: ProviderModelDiscoveryPriority | undefined;
 }) {
-  // OMP also publishes project-local model roles alongside its global CLI models.
-  const cwd = input.cwd ?? null;
+  // OMP also publishes project-local model roles alongside its global CLI models, so it
+  // stays project-scoped. Antigravity's catalog is account-global, not project-scoped:
+  // share the query across projects while retaining the binary, agent directory and account keys.
+  const cwd = input.provider === "antigravity" ? null : (input.cwd ?? null);
   const queryKey = providerDiscoveryQueryKeys.models(
     input.provider,
     input.binaryPath ?? null,

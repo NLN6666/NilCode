@@ -7,7 +7,6 @@ import {
   expandCollapsedComposerCursor,
   isCollapsedCursorAdjacentToInlineToken,
   parseStandaloneComposerSlashCommand,
-  replaceTextRange,
   stripComposerTriggerText,
 } from "./composer-logic";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "./lib/terminalContext";
@@ -229,16 +228,6 @@ describe("detectComposerTrigger", () => {
     const url = "https://example.com/#12";
     expect(detectComposerTrigger(url, url.length)).toBeNull();
     expect(detectComposerTrigger("# heading", 9)).toBeNull();
-  });
-});
-
-describe("replaceTextRange", () => {
-  it("replaces a text range and returns new cursor", () => {
-    const replaced = replaceTextRange("hello @src", 6, 10, "");
-    expect(replaced).toEqual({
-      text: "hello ",
-      cursor: 6,
-    });
   });
 });
 

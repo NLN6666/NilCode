@@ -23,6 +23,7 @@ import ForkSourceMessageMigration from "./Migrations/134_ProjectionThreadsForkSo
 import WorkspaceInitializationMigration from "./Migrations/133_ProjectionTurnsWorkspaceInitialization.ts";
 import UsageLimitRecoveryMigration from "./Migrations/141_ProjectionThreadsUsageLimitRecovery.ts";
 import OperationWavesMigration from "./Migrations/148_AgentGatewayOperationWaves.ts";
+import ThumbnailQuotaMigration from "./Migrations/149_ManagedAttachmentThumbnailQuota.ts";
 import SessionSteeringMigration from "./Migrations/147_ProjectionThreadSessionSteering.ts";
 import SpacesMigration from "./Migrations/079_Spaces.ts";
 import BrowserSharingMigration from "./Migrations/143_ProjectionProjectsBrowserSharing.ts";
@@ -220,7 +221,7 @@ layer("reconcileMigrationLineage", (it) => {
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148],
+        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149],
       );
       assert.deepStrictEqual(yield* read(), before);
       assert.deepStrictEqual(
@@ -802,6 +803,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [146, "ProjectionThreadsPullRequestLinks"],
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
+        [149, "ManagedAttachmentThumbnailQuota"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -902,6 +904,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 146, name: "ProjectionThreadsPullRequestLinks" },
           { migration_id: 147, name: "ProjectionThreadSessionSteering" },
           { migration_id: 148, name: "AgentGatewayOperationWaves" },
+          { migration_id: 149, name: "ManagedAttachmentThumbnailQuota" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1082,6 +1085,7 @@ agentGatewayRetentionLegacyLayer(
           [146, "ProjectionThreadsPullRequestLinks"],
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
+          [149, "ManagedAttachmentThumbnailQuota"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1225,6 +1229,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [146, "ProjectionThreadsPullRequestLinks"],
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
+        [149, "ManagedAttachmentThumbnailQuota"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1309,6 +1314,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [146, "ProjectionThreadsPullRequestLinks"],
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
+          [149, "ManagedAttachmentThumbnailQuota"],
         ],
       );
 
@@ -1447,6 +1453,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [146, "ProjectionThreadsPullRequestLinks"],
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
+        [149, "ManagedAttachmentThumbnailQuota"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1527,6 +1534,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [146, "ProjectionThreadsPullRequestLinks"],
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
+          [149, "ManagedAttachmentThumbnailQuota"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`
@@ -2132,6 +2140,7 @@ describe("released analytics migration upgrades", () => {
         [146, "ProjectionThreadsPullRequestLinks"],
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
+        [149, "ManagedAttachmentThumbnailQuota"],
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT thread_id, advisor_enabled FROM projection_threads ORDER BY thread_id`,
@@ -2145,7 +2154,7 @@ describe("released analytics migration upgrades", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
   );
 
-  for (const releasedMainVersion of [143, 144, 145, 146, null]) {
+  for (const releasedMainVersion of [143, 144, 145, 146, 147, null]) {
     it.effect(
       `preserves archived analytics through ${releasedMainVersion === null ? "interrupted analytics DDL" : `released main ${releasedMainVersion}`} upgrade`,
       () =>
@@ -2200,7 +2209,7 @@ describe("released analytics migration upgrades", () => {
               VALUES ('unlinked-thread', 'ready', 'antigravity', '2026-11-24', 0),
                 ('steerable-thread', 'ready', 'antigravity', '2026-11-24', 1)`;
           }
-          if (releasedMainVersion === 146) {
+          if (releasedMainVersion !== null && releasedMainVersion >= 146) {
             yield* OperationWavesMigration;
             yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
               VALUES (146, 'AgentGatewayOperationWaves')`;
@@ -2214,8 +2223,13 @@ describe("released analytics migration upgrades", () => {
               ('cleanup', 'parent', 'same-turn', 'create_threads', 'batch-2', 'f2', 1, '[]',
                 'compensating', NULL, '{"cleanup":true}', 'purged', NULL, 'created', 'updated')`;
           }
+          if (releasedMainVersion === 147) {
+            yield* ThumbnailQuotaMigration;
+            yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+              VALUES (147, 'ManagedAttachmentThumbnailQuota')`;
+          }
           const operations =
-            releasedMainVersion === 146
+            releasedMainVersion !== null && releasedMainVersion >= 146
               ? yield* sql`SELECT * FROM agent_gateway_operations ORDER BY operation_id`
               : [];
           const sessionValues =
@@ -2236,6 +2250,7 @@ describe("released analytics migration upgrades", () => {
             [146, "ProjectionThreadsPullRequestLinks"],
             [147, "ProjectionThreadSessionSteering"],
             [148, "AgentGatewayOperationWaves"],
+            [149, "ManagedAttachmentThumbnailQuota"],
           ]);
           assert.deepStrictEqual(yield* sql`SELECT * FROM usage_analytics_deleted_tokens`, archive);
           assert.include(yield* tableColumnNames(sql, "projection_projects"), "browser_sharing");
@@ -2255,7 +2270,7 @@ describe("released analytics migration upgrades", () => {
               WHERE migration_id <= 142 ORDER BY migration_id`,
             prefixTimes,
           );
-          if (releasedMainVersion === 146) {
+          if (releasedMainVersion !== null && releasedMainVersion >= 146) {
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM agent_gateway_operations ORDER BY operation_id`,
               operations,

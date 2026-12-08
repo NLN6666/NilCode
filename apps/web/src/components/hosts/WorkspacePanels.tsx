@@ -34,6 +34,7 @@ import {
   EnvironmentId,
   MAX_PINNED_PROJECTS,
   ProjectId,
+  REMOTE_THREAD_HANDOFF_CAPABILITY,
   ThreadId,
   type AutomationRun,
   WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
@@ -49,6 +50,11 @@ import {
   readNativeApiServerCapability,
 } from "../../nativeApi";
 import { provisionGitHubProjectOnHost } from "../../lib/hosts/githubProjectCreation";
+import {
+  listHandoffModels,
+  listHandoffProviders,
+  refreshHandoffThread,
+} from "../../lib/hosts/remoteThreadHandoff";
 import { createOrRecoverProjectFromPath } from "../../lib/projectCreation";
 import { deleteProjectFromClient } from "../../lib/projectDelete";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
@@ -571,6 +577,7 @@ export function WorkspaceFrameNavigation() {
   const newChatRef = useRef(newChat);
   const projectAdditionLockRef = useRef(false);
   const [state, setState] = useState<WsTransportState>("connecting");
+  const [remoteThreadHandoff, setRemoteThreadHandoff] = useState(false);
   const stateRef = useRef(state);
   // Latest values for the frame's bridge callbacks, published after each commit.
   useLayoutEffect(() => {
@@ -581,6 +588,15 @@ export function WorkspaceFrameNavigation() {
     stateRef.current = state;
   });
   useEffect(() => addWsTransportStateListener(setState, { replayCurrent: true }), []);
+  useEffect(
+    () =>
+      onNativeApiServerCapabilitiesChange(
+        () =>
+          setRemoteThreadHandoff(readNativeApiServerCapability(REMOTE_THREAD_HANDOFF_CAPABILITY)),
+        { replayCurrent: true },
+      ),
+    [],
+  );
   useEffect(() => {
     if (!frame || !hydrated) return;
     const available = () =>
@@ -655,6 +671,25 @@ export function WorkspaceFrameNavigation() {
       return actions();
     };
     const navigation: WorkspaceNavigation = {
+      handoffDestination: {
+        providers: async (projectId) => {
+          projectExists(projectId);
+          const providers = await listHandoffProviders();
+          projectExists(projectId);
+          return providers;
+        },
+        models: async (projectId, provider) => {
+          projectExists(projectId);
+          const project = useStore.getState().projects.find((item) => item.id === projectId)!;
+          const models = await listHandoffModels(project.cwd, provider);
+          projectExists(projectId);
+          return models;
+        },
+        hasThread: (projectId, threadId) =>
+          refreshHandoffThread(projectId, threadId, () => {
+            projectExists(projectId);
+          }),
+      },
       prepareAutomation: (draft) => {
         actions();
         return prepareWorkspaceAutomation(draft);
@@ -826,6 +861,7 @@ export function WorkspaceFrameNavigation() {
         kind: project.kind,
         name: project.name,
         cwd: project.cwd,
+        defaultModelSelection: project.defaultModelSelection,
         ...(project.appearance !== undefined ? { appearance: project.appearance } : {}),
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
@@ -840,6 +876,7 @@ export function WorkspaceFrameNavigation() {
       ...(activeProjectId ? { activeProjectId } : {}),
       threads,
       path,
+      remoteThreadHandoff,
       state,
     });
   }, [
@@ -850,6 +887,7 @@ export function WorkspaceFrameNavigation() {
     path,
     paths,
     projects,
+    remoteThreadHandoff,
     pinnedProjectIds,
     shell,
     state,

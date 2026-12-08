@@ -300,6 +300,23 @@ borrowing another account. Advisor definitions live in this execution host's
 settings, not in OMP's `WATCHDOG.yml`. Existing single-Advisor settings are
 retained as the initial editable profile.
 
+### How usage is read
+
+Usage checks reuse the login each provider's CLI already stores on this computer. Tokens are
+sent only to that provider's own servers. Some of these endpoints are internal to the provider:
+they are undocumented, can change without notice, and the provider's terms may not cover
+third-party use.
+
+| Provider | Credential Synara reads                                                                      | Requests Synara makes                                                                                                                                                                                        | Token refresh                                                                                                                                                                                                                                                         |
+| -------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex    | `auth.json` or the macOS keychain, only to check that a login exists and which account it is | None. The installed Codex CLI answers through `codex app-server` (`account/read`, `account/rateLimits/read`).                                                                                                | Left to the Codex CLI. Synara never sends, refreshes or rewrites Codex tokens.                                                                                                                                                                                        |
+| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to the Claude CLI: Synara runs `claude auth status`, which renews a token close to expiry. Synara never redeems Claude refresh tokens.                                                                                                                           |
+| Grok     | The SuperGrok session in `$GROK_HOME/auth.json` (default `~/.grok/auth.json`)                | `https://cli-chat-proxy.grok.com/v1/billing` and `/v1/settings`, the Grok CLI's billing API, with the Grok CLI's `x-xai-token-auth` header. An xAI API key is checked against `https://api.x.ai/v1/api-key`. | **Synara refreshes the session itself.** When the access token is within five minutes of expiry, Synara redeems the stored refresh token at `https://auth.x.ai/oauth2/token` and writes the rotated tokens back to the same `auth.json`, preserving its other fields. |
+
+Unlike Codex and Claude, Grok session renewal is not delegated to its CLI. Refreshes run under a
+per-file lock and re-read `auth.json` first. If another process already rotated the token,
+Synara uses that rotation instead of redeeming a stale one.
+
 ## Keep Synara responsive
 
 Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
@@ -562,6 +579,12 @@ Login, chat, model discovery and background usage checks use the same account di
 The ordinary default account keeps the CLI's normal credential store. An account whose
 credentials exist only in the OS keychain may need to sign in once inside its own profile.
 
+Antigravity's step checklist (`update_steps`) shows as the turn's plan instead of tool rows; steps
+it skipped or failed count as finished and say so. A command that exits with a non-zero code
+shows as failed, although agy reports it as completed. Checks on background commands
+(`manage_task`) read as "Checked background task", "Listed background tasks" or "Stopped
+background task".
+
 Antigravity shows native questions in the composer, including in Full Access. For ACP
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
@@ -570,6 +593,11 @@ Antigravity gives the model only the smallest MCP tools that fit its per-session
 large Synara tools such as `synara_create_threads` can be left out. Antigravity sessions
 also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
 which calls it by name with the same permission and approval checks as a direct call.
+
+Antigravity file edits (`edit_file`, `write_file`) show a line-numbered diff once they finish.
+Synara places the change by reading the edited file, and only reads files inside the session's
+folders. When the change cannot be placed, for example in agy's own files under `~/.gemini`,
+the row says "Diff unavailable"; the turn's checkpoint diff still covers project files.
 
 If a prompt fails with `ACP connection closed`, check the Antigravity CLI log for the same time.
 For a transport failure during a prompt, the local Synara server log records
@@ -671,10 +699,10 @@ Codex runtime preparation preserves an unchanged private configuration file so r
 session starts do not generate unnecessary config-change notifications. Changed content,
 linked files, and overly broad file permissions still use atomic replacement.
 
-### Claude Auto / 200k / 1M selection
+### Claude Auto / 200k / 400k / 1M selection
 
 The auto-compact selector chooses an override, not a measured context limit. Auto leaves the
-window to Claude Code's settings and runtime. Explicit 200k or 1M targets are applied when the
+window to Claude Code's settings and runtime. Explicit 200k, 400k or 1M targets are applied when the
 Claude process starts. Changing this override resumes the same native conversation in a new
 process once it is idle. Model-only changes, non-max effort, thinking and fast mode retain their
 existing live controls; max effort also requires a restart.
@@ -690,7 +718,7 @@ The meter uses fresh runtime reporting for its denominator and percentage. The a
 comes from the configuration event, including an explicit Auto state; when that history is
 unavailable, Synara does not infer a target from a threshold. Output reserves, environment
 settings and model caps can make the effective threshold differ from the target (for example,
-967k for 1M or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
+967k for 1M, 367k for 400k or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
 The composer model button shows the observed budget after the model and effort, for example
 `Fable 5.1 High (1M)`. Auto can show `(1M)` when matching-model runtime reporting supports it;
 the tooltip still identifies Auto as the target. A pending change shows `(200k · 1M next)`.
@@ -791,7 +819,10 @@ OpenCode's `task` tool creates a child session per subagent. Synara routes that 
 child thread, so it appears in the Environment panel's **Subagents** row and the right-dock list
 whether it ran in the foreground or the background, instead of being listed as a background command.
 The child thread's brief, streamed reply, tool rows and turn outcome arrive on that thread; stopping
-the parent session aborts its child sessions too.
+the parent session aborts its child sessions too. A subagent that keeps running after its launching
+call returns is reported as a live task (and keeps the runtime alive) on both the V2 and the legacy
+tool-event streams. When the OpenCode server exits or the runtime is stopped, its live tasks are
+retired as stopped or failed rather than left running, so no row outlives the work it described.
 
 ### Claude turn plan
 
@@ -809,12 +840,17 @@ still use the native task-list tools keep working as before.
 
 Claude Code keeps [Artifacts](https://code.claude.com/docs/en/artifacts) off by default for Agent
 SDK sessions, so `/design` and `/slides` cannot publish until the host opts in. Turn on **Settings →
-Providers → Claude → Artifacts, /design and /slides** and start a new session; Synara then launches
+Providers → Claude → Artifacts and /slides** and start a new session; Synara then launches
 Claude with `CLAUDE_CODE_ARTIFACT=1`. Claude's own requirements still apply: a claude.ai login on a
 Pro, Max, Team, or Enterprise plan, Claude Code 2.1.234 or later, and an organization policy that
 allows Artifacts. While Artifacts are off or unavailable, the composer marks both commands with a
 warning that explains what is missing. Published pages are hosted on claude.ai; Claude returns the
 link in its reply.
+
+Where the composer offers Synara Design, Synara's own `/design` takes the name: it hides Claude's
+`/design` from the menu and a typed `/design <brief>` asks the agent for a new Synara Design
+instead. Claude's `/design` remains on surfaces without Synara's (dock chats, Kanban, and while
+Synara Design access is still loading); `/slides` is unaffected.
 
 ## Provider profiles and terminal commands
 
@@ -849,6 +885,13 @@ discovery, imported history, and the instance's terminal command all use that ac
 With `SYNARA_CLAUDE_KEEPALIVE=1` on macOS, the Claude OAuth keepalive runs `claude auth status` for
 every enabled Claude account in that account's own environment, so each account's Keychain token
 stays fresh.
+
+Without the keepalive, a Claude turn can still meet an expired login: the API answers HTTP 401, for
+example when another process sharing the account redeemed the single-use refresh token first. Synara
+then runs `claude auth status` in that session's account environment, under the same lock, and
+re-prompts the turn once in place. A second 401 fails the turn and restarts the Claude process as
+before. Sessions that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or
+`CLAUDE_CODE_OAUTH_TOKEN` are not retried, because `claude auth status` cannot renew those.
 
 Sensitive environment values are never serialized into terminal shim files. Directory-backed
 authentication works directly. A profile that depends only on a secret environment credential

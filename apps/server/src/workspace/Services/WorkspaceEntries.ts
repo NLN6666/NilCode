@@ -14,6 +14,8 @@ import type {
   ProjectPrewarmSearchIndexResult,
   ProjectResolveWorkspaceFileReferencesInput,
   ProjectResolveWorkspaceFileReferencesResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectSearchContentInput,
   ProjectSearchContentResult,
   ProjectSearchEntriesInput,
@@ -67,6 +69,9 @@ export interface WorkspaceEntriesShape {
   readonly resolveFileReferences: (
     input: ProjectResolveWorkspaceFileReferencesInput,
   ) => Effect.Effect<ProjectResolveWorkspaceFileReferencesResult, WorkspaceEntriesError>;
+  readonly resolveEntry: (
+    input: ProjectResolveEntryInput,
+  ) => Effect.Effect<ProjectResolveEntryResult, WorkspaceEntriesError>;
   readonly invalidate: (cwd: string) => Effect.Effect<void, never>;
 }
 

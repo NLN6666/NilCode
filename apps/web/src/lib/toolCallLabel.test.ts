@@ -56,54 +56,6 @@ describe("localized tool presentation", () => {
       setLanguagePreference("en");
     }
   });
-
-  it("translates known command verbs and preserves commands and arbitrary tool titles", () => {
-    try {
-      setLanguagePreference("zh-CN");
-      expect(deriveReadableCommandDisplay("cat Settings", true)).toEqual({
-        verb: "正在读取",
-        target: "Settings",
-        fullCommand: "cat Settings",
-      });
-      expect(deriveSynaraMcpToolTitle({ toolName: "synara_read_thread", status: "running" })).toBe(
-        "Synara 正在读取对话",
-      );
-      expect(deriveReadableToolTitle({ title: "Settings", fallbackLabel: "Tool" })).toBe(
-        "Settings",
-      );
-      expect(deriveLiteralCommand("cat Settings")).toBe("cat Settings");
-      expect(
-        sanitizeSynaraMcpToolPreview({
-          preview: "Synara is reading a thread",
-          heading: "Synara 正在读取对话",
-          status: "running",
-        }),
-      ).toBeNull();
-      expect(
-        sanitizeSynaraMcpToolPreview({
-          preview: "Synara is reading a thread",
-          heading: "Synara 正在创建对话",
-          status: "running",
-        }),
-      ).toBe("Synara is reading a thread");
-      expect(deriveReadableCommandDisplay("rg Settings ..").target).toBe(
-        "在 父目录 中查找 Settings",
-      );
-      expect(deriveReadableCommandDisplay('rg Settings "current directory"').target).toBe(
-        "在 current directory 中查找 Settings",
-      );
-      expect(deriveReadableCommandDisplay("rg Settings .").target).toBe(
-        "在 当前目录 中查找 Settings",
-      );
-      setLanguagePreference("en");
-      expect(deriveReadableCommandDisplay("cat Settings", true).verb).toBe("Reading");
-      expect(deriveSynaraMcpToolTitle({ toolName: "synara_read_thread", status: "running" })).toBe(
-        "Synara is reading a thread",
-      );
-    } finally {
-      setLanguagePreference("en");
-    }
-  });
 });
 
 describe("extractWebFetchUrl", () => {

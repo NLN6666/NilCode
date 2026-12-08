@@ -16,6 +16,9 @@ import {
   INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   InlineVisualActivityPayload,
+  SECRET_REQUESTED_ACTIVITY_KIND,
+  SECRET_RESOLVED_ACTIVITY_KIND,
+  type SecretRequestStatus,
   isToolLifecycleItemType,
   type ModelSelection,
   STUDIO_OUTPUTS_ACTIVITY_KIND,
@@ -152,6 +155,16 @@ export interface WorkLogComputerSetupRequired {
   bundleId?: string;
 }
 
+export interface WorkLogSecretRequest {
+  requestId: string;
+  label: string;
+  reason: string;
+  url?: string;
+  placeholder?: string;
+  /** Unset while the agent waits for an answer. */
+  status?: SecretRequestStatus;
+}
+
 export interface WorkLogEntry {
   id: string;
   createdAt: string;
@@ -197,6 +210,8 @@ export interface WorkLogEntry {
   subagentRun?: WorkLogSubagentRun;
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
+  /** An agent's private secret request card; the value itself never reaches the client log. */
+  secretRequest?: WorkLogSecretRequest;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
   // A canvas the turn's agent wrote to; the transcript shows one card per work.
   canvasTurn?: WorkLogCanvasTurn;
@@ -634,6 +649,43 @@ function isLogOnlyPiWarning(activity: OrchestrationThreadActivity): boolean {
   return PI_UNSUPPORTED_UI_WARNING.test(asTrimmedString(asRecord(activity.payload)?.message) ?? "");
 }
 
+interface CachedWorkLogDerivation {
+  readonly latestTurnId: TurnId | undefined;
+  readonly visibleTurnIds: ReadonlySet<TurnId | string> | undefined;
+  readonly activeTurnId: TurnId | null | undefined;
+  readonly activeTurnStartedAt: string | null | undefined;
+  readonly latestTurnState: OrchestrationLatestTurnState | null | undefined;
+  readonly latestTurnCompletedAt: string | null | undefined;
+  readonly translate: typeof t;
+  // `t` keeps its identity across language switches; the language still changes every label.
+  readonly locale: string;
+  readonly keepMissingCheckpointNotices: boolean | undefined;
+  readonly result: WorkLogEntry[];
+}
+
+// Keyed weakly by the store's activity array: a thread keeps its derivation
+// while its detail stays in the store, and evicting the detail frees both.
+const workLogDerivationCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  CachedWorkLogDerivation
+>();
+
+function stringSetsEqual(
+  left: ReadonlySet<string> | undefined,
+  right: ReadonlySet<string> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.size !== right.size) return false;
+  for (const item of left) {
+    if (!right.has(item)) return false;
+  }
+  return true;
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function deriveWorkLogEntries(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
@@ -648,7 +700,23 @@ export function deriveWorkLogEntries(
   } = {},
 ): WorkLogEntry[] {
   const translate = options.translate ?? t;
+  const locale = i18n.language;
   const visibleTurnIds = options.visibleTurnIds;
+  const cached = workLogDerivationCache.get(activities);
+  if (
+    cached &&
+    cached.latestTurnId === latestTurnId &&
+    cached.activeTurnId === options.activeTurnId &&
+    cached.activeTurnStartedAt === options.activeTurnStartedAt &&
+    cached.latestTurnState === options.latestTurnState &&
+    cached.latestTurnCompletedAt === options.latestTurnCompletedAt &&
+    cached.translate === translate &&
+    cached.locale === locale &&
+    cached.keepMissingCheckpointNotices === options.keepMissingCheckpointNotices &&
+    stringSetsEqual(cached.visibleTurnIds, visibleTurnIds)
+  ) {
+    return cached.result;
+  }
   const ordered = orderedActivities(activities);
   const entries = ordered
     .filter((activity) => !isLogOnlyPiWarning(activity))
@@ -705,6 +773,8 @@ export function deriveWorkLogEntries(
         activity.kind !== "context-window.updated" && activity.kind !== "context-window.configured",
     )
     .filter((activity) => activity.kind !== FAST_MODE_STATE_ACTIVITY_KIND)
+    // A resolution only updates its request's card (applied below).
+    .filter((activity) => activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND)
     .filter((activity) => activity.summary !== "Checkpoint captured")
     // Server-side Studio output attribution is environment-panel data, not transcript work.
     .filter((activity) => activity.kind !== STUDIO_OUTPUTS_ACTIVITY_KIND)
@@ -747,6 +817,15 @@ export function deriveWorkLogEntries(
       derived[index] = { ...entry, providerHandoff: { ...entry.providerHandoff, ...notices } };
     }
   }
+  const secretStatuses = deriveSecretRequestStatuses(ordered);
+  if (secretStatuses.size > 0) {
+    for (const [index, entry] of derived.entries()) {
+      const status = entry.secretRequest && secretStatuses.get(entry.secretRequest.requestId);
+      if (!status) continue;
+      // Copy rather than mutate: the entry is shared with the per-activity cache.
+      derived[index] = { ...entry, secretRequest: { ...entry.secretRequest!, status } };
+    }
+  }
   const midTurnNotificationIds = deriveMidTurnNotificationIds(ordered);
   if (midTurnNotificationIds.size > 0) {
     for (const [index, entry] of derived.entries()) {
@@ -765,11 +844,47 @@ export function deriveWorkLogEntries(
     midTurnNotificationIds,
     translate,
   );
-  return [
+  const result = [
     ...withBackgroundTaskRows(withSubagentProgressOutcomes(derived, ordered), ordered, translate),
     ...completions,
     ...deriveTurnFailureEntries(ordered, translate),
   ];
+  workLogDerivationCache.set(activities, {
+    latestTurnId,
+    visibleTurnIds,
+    activeTurnId: options.activeTurnId,
+    activeTurnStartedAt: options.activeTurnStartedAt,
+    latestTurnState: options.latestTurnState,
+    latestTurnCompletedAt: options.latestTurnCompletedAt,
+    translate,
+    locale,
+    keepMissingCheckpointNotices: options.keepMissingCheckpointNotices,
+    result,
+  });
+  return result;
+}
+
+const SECRET_REQUEST_STATUSES: ReadonlySet<string> = new Set<SecretRequestStatus>([
+  "saved",
+  "declined",
+  "cancelled",
+  "timed_out",
+]);
+
+function deriveSecretRequestStatuses(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+): Map<string, SecretRequestStatus> {
+  const statuses = new Map<string, SecretRequestStatus>();
+  for (const activity of activities) {
+    if (activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND) continue;
+    const payload = asRecord(activity.payload);
+    const requestId = asTrimmedString(payload?.requestId);
+    const status = payload?.status;
+    if (requestId && typeof status === "string" && SECRET_REQUEST_STATUSES.has(status)) {
+      statuses.set(requestId, status as SecretRequestStatus);
+    }
+  }
+  return statuses;
 }
 
 interface BackgroundTaskState extends WorkLogBackgroundTask {
@@ -2408,6 +2523,22 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (activity.kind === "mcp.connector.proposed") {
     const proposalId = asTrimmedString(payload?.proposalId);
     if (proposalId) entry.connectorProposalId = proposalId;
+  }
+  if (activity.kind === SECRET_REQUESTED_ACTIVITY_KIND) {
+    const requestId = asTrimmedString(payload?.requestId);
+    const label = asTrimmedString(payload?.label);
+    const reason = asTrimmedString(payload?.reason);
+    if (requestId && label && reason) {
+      const url = asTrimmedString(payload?.url);
+      const placeholder = asTrimmedString(payload?.placeholder);
+      entry.secretRequest = {
+        requestId,
+        label,
+        reason,
+        ...(url ? { url } : {}),
+        ...(placeholder ? { placeholder } : {}),
+      };
+    }
   }
   if (activity.kind === INLINE_VISUAL_ACTIVITY_KIND && INLINE_VISUALS_ON) {
     const inlineVisual = Option.getOrUndefined(decodeInlineVisualPayload(activity.payload));
@@ -4348,7 +4479,7 @@ function compareActivitiesByOrder(
     return -1;
   }
 
-  const createdAtComparison = left.createdAt.localeCompare(right.createdAt);
+  const createdAtComparison = compareCodeUnits(left.createdAt, right.createdAt);
   if (createdAtComparison !== 0) {
     return createdAtComparison;
   }
@@ -4412,7 +4543,7 @@ function compareTimelineEntriesByCreatedAt(left: TimelineEntry, right: TimelineE
 // row with an unrelated low sequence lead the work list, and every message of
 // the block was emitted above all of that block's work.
 function compareTimelineEntries(left: TimelineEntry, right: TimelineEntry): number {
-  const createdAtComparison = left.createdAt.localeCompare(right.createdAt);
+  const createdAtComparison = compareCodeUnits(left.createdAt, right.createdAt);
   if (createdAtComparison !== 0) {
     return createdAtComparison;
   }
@@ -4643,17 +4774,37 @@ function coalesceMonitorTerminalNotices(entries: TimelineEntry[]): TimelineEntry
   return result ?? entries;
 }
 
+interface CachedTimelineDerivation {
+  readonly proposedPlans: ProposedPlan[];
+  readonly workEntries: WorkLogEntry[];
+  readonly suppressCoordinatorCheckins: boolean;
+  readonly result: TimelineEntry[];
+}
+
+// Keyed weakly by the store's message array, for the same lifetime as above.
+const timelineDerivationCache = new WeakMap<ChatMessage[], CachedTimelineDerivation>();
+
 export function deriveTimelineEntries(
   messages: ChatMessage[],
   proposedPlans: ProposedPlan[],
   workEntries: WorkLogEntry[],
   options?: { readonly suppressCoordinatorCheckins?: boolean },
 ): TimelineEntry[] {
+  const suppressCoordinatorCheckins = options?.suppressCoordinatorCheckins === true;
+  const cached = timelineDerivationCache.get(messages);
+  if (
+    cached &&
+    cached.proposedPlans === proposedPlans &&
+    cached.workEntries === workEntries &&
+    cached.suppressCoordinatorCheckins === suppressCoordinatorCheckins
+  ) {
+    return cached.result;
+  }
   // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
   // render: the automation prompt row, its work/plan rows bound to the check-in
   // turn, and the reply when it is a silent "nothing to report". A non-silent
   // reply stays as an ordinary coordinator message.
-  const checkinSuppression = options?.suppressCoordinatorCheckins
+  const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
   const checkinMessages = checkinSuppression ? checkinSuppression.messages : messages;
@@ -4760,11 +4911,12 @@ export function deriveTimelineEntries(
   const turnOrder = new Map<string, number>();
   const messagesOrdered = visibleMessages.every(
     (message, index) =>
-      index === 0 || visibleMessages[index - 1]!.createdAt.localeCompare(message.createdAt) <= 0,
+      index === 0 ||
+      compareCodeUnits(visibleMessages[index - 1]!.createdAt, message.createdAt) <= 0,
   );
   const orderedMessages = messagesOrdered
     ? visibleMessages
-    : visibleMessages.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    : visibleMessages.toSorted((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
   // A user message bound to its turn owns that turn's block even when it was
   // sent (and queued) while an earlier turn was still running: the earlier
   // turn's answer stays under its own request instead of moving below it.
@@ -4791,9 +4943,9 @@ export function deriveTimelineEntries(
     let low = 0;
     let high = userStarts.length;
     while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (userStarts[middle]!.localeCompare(createdAt) <= 0) low = middle + 1;
-      else high = middle;
+      const mid = (low + high) >>> 1;
+      if (compareCodeUnits(userStarts[mid]!, createdAt) <= 0) low = mid + 1;
+      else high = mid;
     }
     return low;
   };
@@ -4812,7 +4964,14 @@ export function deriveTimelineEntries(
     }
     blocks[order]!.push(entry);
   }
-  return coalesceMonitorTerminalNotices(
+  const result = coalesceMonitorTerminalNotices(
     coalesceAdjacentMessageSegments(blocks.flatMap(orderSequencedTimelineSlots)),
   );
+  timelineDerivationCache.set(messages, {
+    proposedPlans,
+    workEntries,
+    suppressCoordinatorCheckins,
+    result,
+  });
+  return result;
 }

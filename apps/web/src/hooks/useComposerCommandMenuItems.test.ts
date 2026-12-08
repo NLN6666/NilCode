@@ -274,6 +274,7 @@ describe("buildComposerCommandMenuItems mention agents", () => {
       canOfferForkCommand: false,
       canOfferSideCommand: false,
       canOfferExportCommand: false,
+      canOfferDesignCommand: false,
       dynamicAgents: input.dynamicAgents,
     });
   }
@@ -336,6 +337,7 @@ describe("buildComposerCommandMenuItems GitHub references", () => {
       canOfferForkCommand: false,
       canOfferSideCommand: false,
       canOfferExportCommand: false,
+      canOfferDesignCommand: false,
       dynamicAgents: [],
       githubReferences: [
         {

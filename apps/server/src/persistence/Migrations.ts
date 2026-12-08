@@ -171,6 +171,7 @@ import Migration0145 from "./Migrations/145_UsageAnalyticsDeletedTokens.ts";
 import Migration0146 from "./Migrations/146_ProjectionThreadsPullRequestLinks.ts";
 import Migration0147 from "./Migrations/147_ProjectionThreadSessionSteering.ts";
 import Migration0148 from "./Migrations/148_AgentGatewayOperationWaves.ts";
+import Migration0149 from "./Migrations/149_ManagedAttachmentThumbnailQuota.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -335,6 +336,7 @@ export const migrationEntries = [
   [146, "ProjectionThreadsPullRequestLinks", Migration0146],
   [147, "ProjectionThreadSessionSteering", Migration0147],
   [148, "AgentGatewayOperationWaves", Migration0148],
+  [149, "ManagedAttachmentThumbnailQuota", Migration0149],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -587,6 +589,14 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     historicalId: 146,
     historicalName: "AgentGatewayOperationWaves",
     currentId: 148,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    // Released main 1.8.0+ used 147 for the attachment thumbnail quota. Fork slot 147 is
+    // session steering, so the quota column replays idempotently at 149.
+    historicalId: 147,
+    historicalName: "ManagedAttachmentThumbnailQuota",
+    currentId: 149,
     historicalSlotRequiresRerun: true,
   },
 ];

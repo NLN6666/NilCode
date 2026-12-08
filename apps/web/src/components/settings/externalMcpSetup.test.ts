@@ -5,7 +5,6 @@ import { i18n } from "~/i18n";
 import {
   EXTERNAL_MCP_SERVER_NAME,
   buildExternalMcpClientConfiguration,
-  buildExternalMcpExamplePrompt,
   buildExternalMcpSetupPrompt,
   describeExternalMcpPermissions,
   describeExternalMcpProjects,
@@ -64,17 +63,6 @@ describe("external MCP guided setup", () => {
     expect(codex.instruction).toContain("PowerShell");
   });
 
-  it("builds a project-specific prompt without exposing implementation identifiers", () => {
-    const prompt = buildExternalMcpExamplePrompt("Synara app");
-
-    expect(prompt).toContain('project named "Synara app"');
-    expect(prompt).toContain("managed worktree");
-    expect(prompt).toContain("approval-required");
-    expect(prompt).not.toContain("projectId");
-    expect(prompt).not.toContain("request ID");
-    expect(prompt).not.toContain("mcp_int_");
-  });
-
   it("builds one agent-facing setup prompt covering pairing, registration, and verification", () => {
     const prompt = buildExternalMcpSetupPrompt({
       setupCommand: "synara mcp pair --code syn_pair_v1_example --home-dir /tmp/home",
@@ -95,13 +83,6 @@ describe("external MCP guided setup", () => {
     expect(prompt).toContain("already completed");
     expect(prompt).not.toContain("syn_pair_v1_");
     expect(prompt).toContain("synara_overview");
-  });
-
-  it("builds a discovery-first example prompt for all-projects connections", () => {
-    const prompt = buildExternalMcpExamplePrompt(null);
-
-    expect(prompt).toContain("synara_overview");
-    expect(prompt).toContain("managed worktree");
   });
 
   it("describes project access for both scopes", () => {

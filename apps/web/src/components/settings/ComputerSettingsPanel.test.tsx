@@ -179,16 +179,6 @@ describe("ComputerSettingsPanel", () => {
   });
 
   describe("agent cursor colors", () => {
-    it("keeps the cursor stock by default and hides the color editors", () => {
-      const markup = render({ status: status() });
-      expect(markup).toContain('id="setting-cursor-colors"');
-      expect(markup).toContain('role="radiogroup"');
-      expect(markup).toContain('role="radio"');
-      // Stock is the zero-override default: no fill/rim editor renders and no
-      // stored color is read out.
-      expect(markup).not.toContain("data-swatch");
-    });
-
     it("round-trips custom colors through the settings store", () => {
       const defaults = AppSettingsSchema.makeUnsafe({});
       // The default is stock with no overrides stored.

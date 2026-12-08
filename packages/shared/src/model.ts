@@ -807,9 +807,11 @@ export function normalizeClaudeModelOptions(
  * `getContextUsage` control request: `claude-opus-5` reports
  * `rawMaxTokens: 200000` even when `settings.autoCompactWindow` is 1_000_000,
  * while `claude-opus-5[1m]` reports 1_000_000. `autoCompactWindow` only lowers
- * the compaction budget *within* whatever ceiling the model id carries, so both
- * are required for a 1M thread.
+ * the compaction budget *within* whatever ceiling the model id carries, so every
+ * window above 200k (400k as well as 1M) needs the extended id.
  */
+const CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(["400k", "1m"]);
+
 export function resolveApiModelId(modelSelection: ModelSelection): string {
   if (modelSelection.provider !== "claudeAgent") {
     return modelSelection.model;
@@ -821,11 +823,12 @@ export function resolveApiModelId(modelSelection: ModelSelection): string {
   const requested =
     trimOrNull(modelSelection.options?.autoCompactWindow) ??
     trimOrNull(modelSelection.options?.contextWindow);
-  if (requested?.toLowerCase() !== "1m") {
+  const requestedWindow = requested?.toLowerCase();
+  if (requestedWindow === undefined || !CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS.has(requestedWindow)) {
     return modelSelection.model;
   }
   const caps = getModelCapabilities("claudeAgent", modelSelection.model);
-  return hasAutoCompactWindowOption(caps, "1m")
+  return hasAutoCompactWindowOption(caps, requestedWindow)
     ? `${modelSelection.model}[1m]`
     : modelSelection.model;
 }

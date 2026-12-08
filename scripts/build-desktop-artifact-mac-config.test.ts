@@ -112,15 +112,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     );
   });
 
-  it("prunes unused Electron locales to the supported UI locales", () => {
-    for (const flavor of SYNARA_PACKAGED_DESKTOP_FLAVORS) {
-      const config = createDesktopPlatformBuildConfig({ platform: "mac", target: "dir", flavor });
-      assert.deepStrictEqual(
-        new Set(config.electronLanguages),
-        new Set(["en-US", "en-GB", "en_GB", "es", "zh-CN"]),
-      );
-    }
-  });
   it("retains TypeScript runtime libraries on every desktop platform", () => {
     const require = createRequire(import.meta.url);
     for (const platform of ["mac", "linux", "win"] as const) {

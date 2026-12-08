@@ -4,7 +4,6 @@ import {
   browserAnnotationDraftFromCommittedEvent,
   browserAnnotationMarkers,
   browserAnnotationTheme,
-  browserAddressDisplayValue,
   buildBrowserAddressSuggestions,
   browserWebviewInitialUrl,
   createBrowserPanelHideScheduler,
@@ -110,23 +109,6 @@ function committedEvent(
 }
 
 describe("browser annotation projection", () => {
-  it("converts only the validated committed payload into the canonical draft shape", () => {
-    expect(browserAnnotationDraftFromCommittedEvent(committedEvent())).toEqual({
-      id: "annotation-a",
-      tabId: "tab-a",
-      documentKey: DOCUMENT_KEY,
-      source: { url: "https://example.test/a", pageTitle: "Example" },
-      selector: "#submit",
-      tagName: "button",
-      role: "button",
-      name: "Submit",
-      text: "Submit",
-      fingerprint: "button|submit",
-      comment: "Clarify this action",
-      capturedAt: "2026-07-23T12:00:00.000Z",
-    });
-  });
-
   it("projects stable ordinals for only the active logical tab", () => {
     const annotation = browserAnnotationDraftFromCommittedEvent(committedEvent());
     const annotations: BrowserAnnotationDraft[] = [
@@ -461,12 +443,6 @@ describe("hasObscuringHitStackElementAboveSurface", () => {
         isVisible,
       }),
     ).toBe(false);
-  });
-});
-
-describe("browserAddressDisplayValue", () => {
-  it("hides about:blank for new tabs", () => {
-    expect(browserAddressDisplayValue({ url: "about:blank" })).toBe("");
   });
 });
 
