@@ -10,7 +10,6 @@ import {
 import {
   useComposerDraftStore,
   useComposerThreadDraft,
-  type BrowserAnnotationDraft,
   type ComposerAssistantSelectionAttachment,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -166,16 +165,6 @@ export function useChatComposerDraft({ threadId }: ChatComposerDraftInput) {
 
   const composerAssistantSelectionsRef = useRef<ComposerAssistantSelectionAttachment[]>(
     composerAssistantSelections,
-  );
-  const composerBrowserAnnotationsRef = useRef<BrowserAnnotationDraft[]>(
-    composerBrowserAnnotations,
-  );
-  const composerTerminalContextsRef = useRef<TerminalContextDraft[]>(composerTerminalContexts);
-  const composerFileCommentsRef = useRef<FileCommentDraft[]>(composerFileComments);
-  const composerBrowserElementsRef = useRef<BrowserElementDraft[]>(composerBrowserElements);
-  const composerPastedTextsRef = useRef<PastedTextDraft[]>(composerPastedTexts);
-  const composerPullRequestContextsRef = useRef<PullRequestContextDraft[]>(
-    composerPullRequestContexts,
   );
 
   const [composerCursor, setComposerCursor] = useState(() =>
@@ -449,29 +438,6 @@ export function useChatComposerDraft({ threadId }: ChatComposerDraftInput) {
   }, [composerAssistantSelections]);
 
   useEffect(() => {
-    composerBrowserAnnotationsRef.current = composerBrowserAnnotations;
-  }, [composerBrowserAnnotations]);
-
-  useEffect(() => {
-    composerTerminalContextsRef.current = composerTerminalContexts;
-  }, [composerTerminalContexts]);
-
-  useEffect(() => {
-    composerFileCommentsRef.current = composerFileComments;
-  }, [composerFileComments]);
-  useEffect(() => {
-    composerBrowserElementsRef.current = composerBrowserElements;
-  }, [composerBrowserElements]);
-
-  useEffect(() => {
-    composerPastedTextsRef.current = composerPastedTexts;
-  }, [composerPastedTexts]);
-
-  useEffect(() => {
-    composerPullRequestContextsRef.current = composerPullRequestContexts;
-  }, [composerPullRequestContexts]);
-
-  useEffect(() => {
     promptRef.current = prompt;
     if (
       promptHistoryNavigationRef.current !== null &&
@@ -536,12 +502,6 @@ export function useChatComposerDraft({ threadId }: ChatComposerDraftInput) {
     clearProjectDraftThreadId,
     promptRef,
     composerAssistantSelectionsRef,
-    composerBrowserAnnotationsRef,
-    composerTerminalContextsRef,
-    composerFileCommentsRef,
-    composerBrowserElementsRef,
-    composerPastedTextsRef,
-    composerPullRequestContextsRef,
     composerCursor,
     setComposerCursor,
     composerTrigger,

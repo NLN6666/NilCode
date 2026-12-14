@@ -118,6 +118,12 @@ function fakeChild(onRequest?: (request: Request, child: FakeChild) => void): Fa
   return child;
 }
 
+function versionProbeChild(): FakeChild {
+  const child = fakeChild(() => undefined);
+  setImmediate(() => child.finish(0, "codex-cli 0.125.0\n"));
+  return child;
+}
+
 function codexChild(
   options: {
     readonly ackTurnId?: string;
@@ -206,6 +212,7 @@ beforeEach(() => {
   });
   runtime.spawn.mockImplementation(
     (_binary: string, args: readonly string[], options: RuntimeSpawnOptions) => {
+      if (args[0] === "--version") return versionProbeChild();
       launch = { args, options };
       resolveSpawned();
       return selectedChild;
@@ -323,6 +330,7 @@ describe("AdvisorInference", () => {
     const spawn = runtime.spawn.getMockImplementation()!;
     runtime.spawn.mockImplementation(
       (binary: string, args: readonly string[], options: RuntimeSpawnOptions) => {
+        if (args[0] === "--version") return spawn(binary, args, options);
         isolatedConfig = readFileSync(join(String(options.env?.CODEX_HOME), "config.toml"), "utf8");
         workFiles = readdirSync(String(options.cwd));
         return spawn(binary, args, options);
@@ -340,13 +348,11 @@ describe("AdvisorInference", () => {
     expect(isolatedConfig).toContain("selected.invalid");
     expect(isolatedConfig).not.toContain("untrusted-project-command");
     expect(launch?.args).toEqual(
-      expect.arrayContaining([
-        "app-server",
-        "features.shell_tool=false",
-        "features.plugins=false",
-        "tools.view_image=false",
-      ]),
+      expect.arrayContaining(["app-server", "features.shell_tool=false"]),
     );
+    // Settings the CLI only honors from its config file are written there.
+    expect(isolatedConfig).toMatch(/plugins\s*=\s*false/u);
+    expect(isolatedConfig).toMatch(/view_image\s*=\s*false/u);
     expect(launch?.args).not.toContain("exec");
     expect(launch?.options.cwd).not.toBe(sourceHome);
     expect(workFiles).toEqual([]);

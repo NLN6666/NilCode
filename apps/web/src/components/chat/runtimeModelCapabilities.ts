@@ -15,8 +15,11 @@ import {
   getClaudeContextWindowSuffix,
   getDefaultEffort,
   getModelCapabilities,
+  isClaudeFloatingModelAlias,
   normalizeModelSlug,
+  resolveSelectableModel,
   stripClaudeContextWindowSuffix,
+  type SelectableModelOption,
   trimOrNull,
 } from "@synara/shared/model";
 import { normalizeCursorModelVariantBaseId } from "../../cursorModelVariants";
@@ -45,6 +48,20 @@ function runtimeEffortLabel(value: string): string {
         .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
         .join(" ");
   }
+}
+
+// Matches persisted support metadata to the model that will actually be sent.
+export function matchesPersistedClaudeModel(
+  storedModel: string,
+  selectedModel: string,
+  modelOptions: ReadonlyArray<SelectableModelOption>,
+): boolean {
+  if (storedModel === selectedModel) return true;
+  if (!isClaudeFloatingModelAlias(storedModel)) return false;
+  const resolved =
+    resolveSelectableModel("claudeAgent", storedModel, modelOptions) ??
+    normalizeModelSlug(storedModel, "claudeAgent");
+  return resolved === selectedModel;
 }
 
 // Matches the selected model to its runtime descriptor after provider-specific normalization.

@@ -1,4 +1,22 @@
-import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
+import { MateService, MateServiceError, type MateServiceShape } from "./mates/Services/MateService";
+import {
+  CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+  ChatRecapService,
+  ChatRecapServiceError,
+  type ChatRecapServiceShape,
+} from "./chatRecaps/Services/ChatRecapService";
+import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
+import { convertLocalWebsite } from "./agentGateway/artifactTools";
+import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
+import {
+  artifactDeviceForSession,
+  artifactDeviceAllowed,
+  hasArtifactDevice,
+} from "./artifactSessions";
+import { previewWebsite } from "./websitePreview";
+import { artifactAccess, handleArtifactRequest } from "./artifacts";
+import { onProEntitlementChange } from "./proEntitlementRegistry";
+import { designCanvasAccess } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
 import {
@@ -9,7 +27,7 @@ import {
 } from "./desktopUpdateRpc";
 import { QueuedTurnPromotionRepository } from "./persistence/Services/QueuedTurnPromotions";
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
-import { RemoteAgentResult } from "@synara/contracts";
+import { ALTO_ACCESS_ERROR_CODES, RemoteAgentResult } from "@synara/contracts";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
 import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
@@ -55,6 +73,8 @@ import {
   WsCompatibilityError,
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
+  WsMatesRpcGroup,
+  WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsServerRpcGroup,
   WsProjectAgentRpcGroup,
@@ -121,6 +141,7 @@ import {
   deleteLibraryEntry,
   ensureLibraryRepo,
   listLibraryEntries,
+  searchLibraryEntries,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
   resolveLibraryRoot,
@@ -159,6 +180,7 @@ import { ServerConfig, type ServerConfigShape } from "./config";
 import { realpathNearestExisting } from "./realpathNearestExisting";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
+import { resolveThreadWorkspaceState } from "@synara/shared/threadEnvironment";
 import { WORKSPACE_FILE_WRITE_CONFLICT_CODE } from "@synara/shared/workspaceFileWrite";
 import {
   LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
@@ -212,7 +234,8 @@ import {
 } from "./gitHandoffOperations";
 import { DEFAULT_RESOLVED_KEYBINDINGS, Keybindings } from "./keybindings";
 import { createLocalPreviewGrant, LocalPreviewGrantError, LocalPreviewPathIsDirectoryError } from "./localImageFiles";
-import { listLocalServers, stopLocalServer } from "./localServerMonitor";
+
+import { findLocalServerForStop, listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
   discardEmptyManagedWorktreeParent,
@@ -300,7 +323,11 @@ import { ThreadDiagnosticsQuery } from "./diagnostics/Services/ThreadDiagnostics
 import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagnostics";
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
-import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
+import {
+  requireUsageAnalyticsAccess,
+  requireWsOwnerSession,
+  withHubPausePermission,
+} from "./wsOwnerAuthorization";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -324,7 +351,7 @@ import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
 import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
 import { version as serverVersion } from "../package.json" with { type: "json" };
-import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
+import { requireOwnerRole, isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
   parseWsNegotiateSearchParams,
@@ -376,6 +403,8 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsServerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
+  .merge(WsMatesRpcGroup)
+  .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
 // Relative subdirectories scaffolded under a freshly created chat container workspace root.
@@ -493,6 +522,40 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
+  // Mates and chat recaps gates: hosts without them refuse with FEATURE_UNAVAILABLE; Stable
+  // without Alto refuses with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
+  if (cause instanceof MateServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (cause instanceof ChatRecapServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) {
+    const { code, message } = cause;
+    if (
+      code === "subscription-required" ||
+      code === "sign-in-required" ||
+      code === "billing-pending" ||
+      code === "billing-unavailable"
+    ) {
+      return new WsRpcError({
+        message,
+        code: ALTO_ACCESS_ERROR_CODES[code],
+        retryable: code === "billing-pending" || code === "billing-unavailable",
+        cause,
+      });
+    }
+  }
   // Missing projector cursors make the snapshot fence underivable. Mark the
   // failure non-retryable with its own code so clients surface a diagnosable
   // fault instead of restarting the stream into the same condition forever.
@@ -605,6 +668,24 @@ const makeWsRpcHandlersLayer = () =>
       const todoService = yield* TodoService;
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
+      // Mates (Beta). Optional so hosts and tests built without it answer "unavailable".
+      const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+      const withMates = <A>(use: (mates: MateServiceShape) => Effect.Effect<A, unknown>) =>
+        mateService
+          ? use(mateService)
+          : Effect.fail(
+              new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+            );
+      // Inbox chat recaps. Optional for the same reason; the service refuses Stable without Alto.
+      const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
+      const chatRecapsUnavailable = () =>
+        new ChatRecapServiceError({
+          message: CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+          code: "unavailable",
+        });
+      const withChatRecaps = <A>(
+        use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
+      ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
       const daemonBroker = yield* DaemonBroker;
       // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
@@ -725,6 +806,35 @@ const makeWsRpcHandlersLayer = () =>
             return false;
           }
           return yield* providerService.prewarmDraftSession(threadId, startInput);
+        });
+
+      // A stopped runtime restarts with the origin its next turn would send. Only
+      // the server's project record names a worktree thread's main checkout.
+      const prewarmExistingThread = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          if (!providerService.prewarmSession) return false;
+          const thread = Option.getOrUndefined(
+            yield* projectionReadModelQuery
+              .getThreadShellById(threadId)
+              .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+          );
+          const inWorktree =
+            thread !== undefined &&
+            resolveThreadWorkspaceState({
+              envMode: thread.envMode,
+              worktreePath: thread.worktreePath,
+            }) === "worktree-ready";
+          const project = inWorktree
+            ? Option.getOrUndefined(
+                yield* projectionReadModelQuery
+                  .getProjectShellById(thread.projectId)
+                  .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+              )
+            : undefined;
+          return yield* providerService.prewarmSession({
+            threadId,
+            ...(project?.workspaceRoot ? { projectRoot: project.workspaceRoot } : {}),
+          });
         });
 
       const providerAdapterRegistry = yield* ProviderAdapterRegistry;
@@ -1171,10 +1281,7 @@ const makeWsRpcHandlersLayer = () =>
         pid: number;
         port: number;
       }) {
-        const localServer =
-          (yield* Effect.promise(() => listLocalServers())).servers.find(
-            (server) => server.pid === input.pid && server.ports.includes(input.port),
-          ) ?? null;
+        const localServer = yield* Effect.promise(() => findLocalServerForStop(input));
         const result = yield* Effect.promise(() => stopLocalServer(input, localServer));
         if (localServer?.isStoppable) {
           const devServers = yield* devServerManager.list;
@@ -1220,7 +1327,20 @@ const makeWsRpcHandlersLayer = () =>
             ),
           ),
           designCanvas: designCanvasAccess(),
+          artifacts: { ...artifactAccess(), canManage: yield* hasArtifactDevice },
         };
+      });
+
+      const previewThreadWorkspace = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const thread = yield* projectionReadModelQuery.getThreadShellById(threadId);
+        if (Option.isNone(thread)) {
+          return yield* new WsRpcError({ message: "Preview thread was not found." });
+        }
+        const project = yield* projectionReadModelQuery.getProjectShellById(thread.value.projectId);
+        return resolveThreadWorkspaceCwd({
+          thread: thread.value,
+          projects: Option.isSome(project) ? [project.value] : [],
+        });
       });
 
       const refreshGitStatusAfter = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -1640,8 +1760,8 @@ const makeWsRpcHandlersLayer = () =>
         });
       const whenTasksEnabled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         tasksEnabled ? effect : Effect.fail(tasksUnavailableError());
-      // Beta only, like the gateway tool that publishes them: a Stable server
-      // serves no visual documents even if one is somehow on disk.
+      // Gated like the gateway tool that publishes them: a server with the
+      // feature off serves no visual documents even if one is somehow on disk.
       const inlineVisualsEnabled = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
       const toProjectProvisionRpcError = (cause: unknown) =>
@@ -1923,6 +2043,42 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             checkpointDiffQuery.getFullThreadDiff(input),
             "Failed to load full thread diff",
+          ),
+        [ORCHESTRATION_WS_METHODS.artifact]: (input) =>
+          artifactDeviceAllowed(input.scope).pipe(
+            Effect.flatMap((allowed) => (allowed ? Effect.void : requireOwnerRole)),
+            Effect.flatMap(() =>
+              input.action === "convert"
+                ? rpcEffect(
+                    convertLocalWebsite(
+                      makeVisualInputs(
+                        config.attachmentsDir,
+                        orchestrationEngine,
+                        projectionReadModelQuery,
+                      ),
+                      input,
+                    ),
+                    "Unable to make an artifact from this website.",
+                  )
+                : Effect.tryPromise({
+                    try: () =>
+                      handleArtifactRequest(input, config.attachmentsDir, accountSession, () =>
+                        Effect.runPromise(
+                          projectionReadModelQuery.listThreadWebsiteActivities(
+                            input.threadId,
+                            inlineVisualActivityId(input.revision),
+                          ),
+                        ),
+                      ),
+                    catch: (cause) =>
+                      cause instanceof WsRpcError
+                        ? cause
+                        : new WsRpcError({
+                            message: "Unable to load or share this artifact.",
+                            retryable: false,
+                          }),
+                  }),
+            ),
           ),
         [ORCHESTRATION_WS_METHODS.getInlineVisual]: (input) =>
           inlineVisualsEnabled
@@ -2329,17 +2485,7 @@ const makeWsRpcHandlersLayer = () =>
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
-                const thread = yield* projectionReadModelQuery.getThreadShellById(input.threadId);
-                if (Option.isNone(thread)) {
-                  return yield* new WsRpcError({ message: "Preview thread was not found." });
-                }
-                const project = yield* projectionReadModelQuery.getProjectShellById(
-                  thread.value.projectId,
-                );
-                workspaceCwd = resolveThreadWorkspaceCwd({
-                  thread: thread.value,
-                  projects: Option.isSome(project) ? [project.value] : [],
-                });
+                workspaceCwd = yield* previewThreadWorkspace(input.threadId);
               }
               if (!workspaceCwd) {
                 return yield* new WsRpcError({
@@ -3121,6 +3267,23 @@ const makeWsRpcHandlersLayer = () =>
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),
             "Failed to list managed worktrees",
           ),
+        [WS_METHODS.serverPreviewWebsite]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const cwd = yield* previewThreadWorkspace(input.threadId);
+              if (!cwd)
+                return yield* new WsRpcError({ message: "This chat has no preview workspace." });
+              return yield* Effect.tryPromise({
+                try: (signal) => previewWebsite(cwd, input.resource, signal),
+                catch: () =>
+                  new WsRpcError({
+                    message: "This development server is unavailable for this chat.",
+                    retryable: false,
+                  }),
+              });
+            }),
+            "Unable to preview website",
+          ),
         [WS_METHODS.serverListLocalServers]: () =>
           rpcEffect(
             Effect.promise(() => listLocalServers()),
@@ -3396,14 +3559,19 @@ const makeWsRpcHandlersLayer = () =>
                       })),
                     ),
                     // Synara Pro confirmed or lost: clients refetch the config and show or lock
-                    // the canvas. Only the access change rides along, not keybinding issues.
+                    // Design and Artifacts. Only access changes ride along.
                     Stream.callback<ServerConfigStreamEvent>((queue) =>
                       Effect.gen(function* () {
-                        const unwatch = onDesignCanvasAccessChange((designCanvas) => {
+                        const unwatch = onProEntitlementChange(() => {
                           Effect.runFork(
                             Queue.offer(queue, {
                               type: "configUpdated",
-                              payload: { issues: [], providers: [], designCanvas },
+                              payload: {
+                                issues: [],
+                                providers: [],
+                                designCanvas: designCanvasAccess(),
+                                artifacts: artifactAccess(),
+                              },
                             }).pipe(Effect.asVoid),
                           );
                         });
@@ -3472,8 +3640,7 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.providerPrewarmThread]: (input) =>
           rpcEffect(
             (input.draft === undefined
-              ? (providerService.prewarmSession?.({ threadId: input.threadId }) ??
-                Effect.succeed(false))
+              ? prewarmExistingThread(input.threadId)
               : prewarmDraftThread(input.threadId, input.draft)
             ).pipe(Effect.map((started) => ({ started }))),
             "Failed to prewarm the thread's provider",
@@ -3540,7 +3707,9 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.projectAgentGetOverview]: (input) =>
           rpcEffect(
-            projectAgentService.getOverview(input, { kind: "user" }),
+            projectAgentService
+              .getOverview(input, { kind: "user" })
+              .pipe(Effect.flatMap(withHubPausePermission)),
             "Failed to load project overview",
           ),
         [WS_METHODS.projectAgentListSummaries]: (input) =>
@@ -3578,7 +3747,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.pauseGroup(input, { kind: "user" }),
+                projectAgentService
+                  .pauseGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to pause hub",
               ),
             ),
@@ -3587,7 +3758,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.resumeGroup(input, { kind: "user" }),
+                projectAgentService
+                  .resumeGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to resume hub",
               ),
             ),
@@ -3724,16 +3897,18 @@ const makeWsRpcHandlersLayer = () =>
               input.projectId,
               Effect.gen(function* () {
                 const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
-                const entries = yield* withLibraryQueue(
+                const page = yield* withLibraryQueue(
                   root,
                   Effect.gen(function* () {
                     yield* ensureLibraryRepo(git, root, input.projectId, {
                       isManaged: libraryIsManaged,
                     });
-                    return yield* listLibraryEntries(root, input.relativePath);
+                    if (input.query)
+                      return yield* searchLibraryEntries(root, { ...input, query: input.query });
+                    return { entries: yield* listLibraryEntries(root, input.relativePath) };
                   }),
                 );
-                return { root, entries };
+                return { root, ...page };
               }),
             ),
             "Failed to list the hub library",
@@ -3923,6 +4098,157 @@ const makeWsRpcHandlersLayer = () =>
               .streamEvents(input)
               .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
           ),
+        [WS_METHODS.matesList]: () =>
+          rpcEffect(
+            withMates((mates) => mates.snapshot()),
+            "Failed to load mates",
+          ),
+        [WS_METHODS.matesEnsureMain]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.ensureMain(input)),
+            "Failed to set up Mates",
+          ),
+        [WS_METHODS.matesCreate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.create(input)),
+            "Failed to create the mate",
+          ),
+        [WS_METHODS.matesUpdate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.update(input)),
+            "Failed to update the mate",
+          ),
+        // A mate is a Hub: removing it deletes that Hub, which only the owner session may do
+        // (as `projectAgentDeleteGroup`).
+        [WS_METHODS.matesRemove]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.remove(input)),
+                "Failed to remove the mate",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateSettings]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateSettings(input)),
+            "Failed to save Mates settings",
+          ),
+        [WS_METHODS.matesCardAction]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cardAction(input)),
+            "Failed to answer the card",
+          ),
+        [WS_METHODS.matesSuggest]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.suggest(input)),
+            "Failed to suggest mates",
+          ),
+        [WS_METHODS.matesCancelDelegation]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cancelDelegation(input)),
+            "Failed to stop the delegation",
+          ),
+        [WS_METHODS.matesMergeProof]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.mergeProof(input)),
+            "Failed to check the merge proof",
+          ),
+        // Merging is the user's decision: only the owner session may press Merge.
+        [WS_METHODS.matesMerge]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.merge(input)),
+                "Failed to merge",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateBranch]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateBranch(input)),
+            "Failed to update the branch",
+          ),
+        [WS_METHODS.matesApplyLocal]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.applyLocal(input)),
+            "Failed to apply the task locally",
+          ),
+        [WS_METHODS.matesStopAll]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.stopAll(input)),
+            "Failed to stop the mates",
+          ),
+        [WS_METHODS.matesReact]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.react(input)),
+            "Failed to save the reaction",
+          ),
+        [WS_METHODS.matesMarkRead]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.markRead(input)),
+            "Failed to update the read mark",
+          ),
+        // A rule approves commands without asking: only the owner session may make one. Removing
+        // one only takes a permission back, so any session the mates answer may.
+        [WS_METHODS.matesAddRule]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.addRule(input)),
+                "Failed to add the rule",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesRemoveRule]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.removeRule(input)),
+            "Failed to remove the rule",
+          ),
+        [WS_METHODS.subscribeMatesEvents]: (_, { clientId }) =>
+          mateService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "mates.events" },
+                mateService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
+                  ),
+              )
+            : Stream.fail(
+                toWsRpcError(
+                  new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+                  MATES_UNAVAILABLE_MESSAGE,
+                ),
+              ),
+        [WS_METHODS.inboxRecapsList]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.list(input)),
+            "Failed to list the chat recaps",
+          ),
+        [WS_METHODS.inboxRecapsMarkRead]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markRead(input)),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.inboxRecapsMarkAllRead]: () =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markAllRead()),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.subscribeInboxRecapsEvents]: (_, { clientId }) =>
+          chatRecapService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "inbox.recaps.events" },
+                chatRecapService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Chat recap stream failed")),
+                  ),
+              )
+            : Stream.fail(toWsRpcError(chatRecapsUnavailable(), CHAT_RECAPS_UNAVAILABLE_MESSAGE)),
         [WS_METHODS.subscribeAutomationEvents]: (_, { clientId }) =>
           streamAdmission.guard(
             clientId,
@@ -4258,6 +4584,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             runWithConnectionSession(request, {
               role: authenticatedSession.role,
               attachmentPrincipal,
+              artifactDevice: artifactDeviceForSession(authenticatedSession.sessionId),
               desktopUpdateAuthority: desktopUpdateAuthorityForSession(
                 authenticatedSession.sessionId,
                 authenticatedSession.role,

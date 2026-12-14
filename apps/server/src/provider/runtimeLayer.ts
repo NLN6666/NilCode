@@ -1,9 +1,10 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/AgentGatewayCredentials";
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
 import { resolveCodexImportHome } from "../codexHomePaths";
 import { ServerConfig } from "../config";
+import { makeMateCoordinatorLookup } from "../persistence/Layers/MateRepository";
 import {
   makeProviderServerPasswordResolver,
   ProviderCredentials,
@@ -21,7 +22,6 @@ import { makeGrokAdapterLive } from "./Layers/GrokAdapter";
 import { makeOpenCodeAdapterLive } from "./Layers/OpenCodeAdapter";
 import { makeOhMyPiAdapterLive } from "./Layers/OhMyPiAdapter";
 import { makePiAdapterLive } from "./Layers/PiAdapter";
-import { makeOmpAdapterLive } from "./Layers/OmpAdapter";
 import { ProviderAdapterRegistryLive } from "./Layers/ProviderAdapterRegistry";
 import { ProviderDiscoveryServiceLive } from "./Layers/ProviderDiscoveryService";
 import { ProviderHealthLive } from "./Layers/ProviderHealth";
@@ -38,6 +38,19 @@ export function makeServerProviderLayer(
   return Effect.gen(function* () {
     const credentials = yield* ProviderCredentials;
     const serverSettings = yield* ServerSettingsService;
+    yield* serverSettings.start.pipe(Effect.orDie);
+    const changes = yield* serverSettings.subscribeChanges;
+    let idleTimeout = (yield* serverSettings.getSettings.pipe(Effect.orDie)).turnIdleTimeout;
+    yield* changes.pipe(
+      Stream.runForEach((settings) =>
+        Effect.sync(() => {
+          idleTimeout = settings.turnIdleTimeout;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const watchdogOptions = { readTurnIdleTimeout: () => idleTimeout };
+
     const resolveProviderServerPassword = makeProviderServerPasswordResolver(credentials);
     const { logProviderEvents, providerEventLogPath, stateDir } = yield* ServerConfig;
     const nativeEventLogger = logProviderEvents
@@ -59,27 +72,34 @@ export function makeServerProviderLayer(
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
     const settingsLayer = Layer.succeed(ServerSettingsService, serverSettings);
+    const providerHealthLayer = ProviderHealthLive.pipe(Layer.provide(settingsLayer));
+    const timedAdapterOptions = {
+      ...watchdogOptions,
+      ...(nativeEventLogger ? { nativeEventLogger } : {}),
+    };
     const adaptersLayer = Layer.mergeAll(
-      makeCodexAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeClaudeAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeCursorAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeDevinAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeAntigravityAdapterLive(),
-      makeGrokAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeDroidAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
+      makeCodexAdapterLive(timedAdapterOptions),
+      makeClaudeAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined).pipe(
+        Layer.provide(providerHealthLayer),
+      ),
+      makeCursorAdapterLive({}, timedAdapterOptions),
+      makeDevinAdapterLive({}, timedAdapterOptions),
+      makeAntigravityAdapterLive(watchdogOptions),
+      makeGrokAdapterLive({}, timedAdapterOptions),
+      makeDroidAdapterLive({}, timedAdapterOptions),
       makeOpenCodeAdapterLive({
         ...(nativeEventLogger ? { nativeEventLogger } : {}),
         resolveServerPassword: resolveProviderServerPassword,
       }),
       makePiAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
       makeOhMyPiAdapterLive(),
-      makeOmpAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const adapterRegistryLayer = ProviderAdapterRegistryLive.pipe(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
       codexImportHome: resolveCodexImportHome(stateDir),
+      isMateCoordinator: yield* makeMateCoordinatorLookup,
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
     }).pipe(
       Layer.provide(
@@ -94,13 +114,7 @@ export function makeServerProviderLayer(
       ),
     );
     const providerDiscoveryLayer = ProviderDiscoveryServiceLive.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          adapterRegistryLayer,
-          ProviderHealthLive.pipe(Layer.provide(settingsLayer)),
-          settingsLayer,
-        ),
-      ),
+      Layer.provide(Layer.mergeAll(adapterRegistryLayer, providerHealthLayer, settingsLayer)),
     );
     return Layer.mergeAll(
       providerServiceLayer,

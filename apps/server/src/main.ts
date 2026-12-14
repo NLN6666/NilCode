@@ -1,8 +1,10 @@
 import {
   requestLocalRemoteAccess,
   requestLocalThreadHandoff,
+  runRemotePairingCode,
   saveRemoteInvitation,
 } from "./remotePairing/cli";
+import { shellQuote } from "@synara/shared/shell";
 import { accountApiIssuer, accountStateDirectory, readAccountFile } from "./accountAuth";
 import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";
@@ -66,20 +68,19 @@ import {
   type ServerConfigShape,
 } from "./config";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_REMOTE_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
 } from "@synara/shared/desktopIdentity";
-import { runBetaImportIfRequested } from "./betaImport";
 import { startBetaUsageSnapshotJob } from "./betaUsageSnapshot";
 import { startHostUsageSnapshotJob } from "./hostUsageSnapshot";
-import { LATEST_MIGRATION_ID } from "./persistence/Migrations";
 import { fixPath, resolveBaseDir } from "./os-jank";
 import { Open, OpenLive } from "./open";
 import { ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
 import * as SqlitePersistence from "./persistence/Layers/Sqlite";
 import { makeServerApplicationLayers } from "./serverLayers";
+import { threadHasInFlightTurn } from "./orchestration/commandInvariants";
+import { startIdleHeapCompaction } from "./idleHeapCompaction";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
 import { resumeProviderUsageReads, stopProviderUsageReads } from "./providerUsage/http";
@@ -348,28 +349,6 @@ const ServerConfigLive = (input: CliInput) =>
       const baseDir = yield* resolveBaseDir(configuredHome);
       const userHomeDir = OS.homedir();
       const derivedPaths = yield* deriveServerPaths(baseDir, devUrl);
-      // A "Copy my data to Beta" request from a stable install lands as a
-      // marker in this home; it must be consumed before the private state
-      // directory (and its database) is created or repaired.
-      // Only Synara Beta consumes the marker, so a stray file in any other
-      // home can never replace that install's database.
-      if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_BETA_BUNDLE_ID) {
-        const importResult = yield* Effect.tryPromise({
-          try: () =>
-            runBetaImportIfRequested({
-              betaHomeDir: baseDir,
-              stateDir: derivedPaths.stateDir,
-              latestMigrationId: LATEST_MIGRATION_ID,
-            }),
-          catch: (cause) =>
-            new StartupError({ message: "Failed to complete the stable→beta data import", cause }),
-        });
-        if (importResult.consumed) {
-          yield* Effect.logInfo("stable→beta data import finished").pipe(
-            Effect.annotateLogs({ ok: importResult.ok, error: importResult.error ?? null }),
-          );
-        }
-      }
       yield* Effect.try({
         try: () => preparePrivateServerPaths(derivedPaths),
         catch: (cause) =>
@@ -664,6 +643,21 @@ const makeServerProgram = (input: CliInput) =>
         : undefined;
 
     const orchestrationEngine = yield* OrchestrationEngineService;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        startIdleHeapCompaction({
+          mode: config.mode,
+          hasActiveWork: () => {
+            const { threads } = Effect.runSync(orchestrationEngine.getReadModel());
+            return (
+              threads.some(threadHasInFlightTurn) ||
+              threads.some((thread) => thread.messages.some((message) => message.streaming))
+            );
+          },
+        }),
+      ),
+      (stop) => Effect.sync(() => stop?.()),
+    );
     const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
     // Start the retention loop after the server is live so startup can serve
     // existing history first, then hide inactive threads from the app in the background.
@@ -733,10 +727,9 @@ const makeServerProgram = (input: CliInput) =>
       );
     }
     yield* startHostUsageSnapshotJob(config.baseDir);
-    // Beta and Remote: anonymous 24h health counts for diagnostics. The desktop
+    // Remote only: anonymous 24h health counts for diagnostics. The desktop
     // relays them only while sharing is on; failures never break startup.
-    const desktopBundleId = process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV];
-    if (desktopBundleId === SYNARA_BETA_BUNDLE_ID || desktopBundleId === SYNARA_REMOTE_BUNDLE_ID) {
+    if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_REMOTE_BUNDLE_ID) {
       yield* startBetaUsageSnapshotJob(config.baseDir);
     }
     // Optional Claude OAuth keepalive. Disabled by default because it touches
@@ -1198,6 +1191,42 @@ const remoteInviteCommand = Command.make(
       );
     }),
 );
+const remoteCodeCommand = Command.make(
+  "code",
+  {
+    noQr: Flag.boolean("no-qr").pipe(
+      Flag.withDescription("Print the code and link without drawing a QR code."),
+    ),
+    noWait: Flag.boolean("no-wait").pipe(
+      Flag.withDescription("Exit after printing instead of waiting for a device to use the code."),
+    ),
+  },
+  ({ noQr, noWait }) =>
+    Effect.gen(function* () {
+      const parent = yield* baseServerCommand;
+      const home = Option.getOrUndefined(parent.synaraHome);
+      const baseDir = resolveExternalMcpBaseDir(home);
+      yield* Effect.tryPromise({
+        try: () =>
+          runRemotePairingCode({
+            request: (request) => requestLocalRemoteAccess(baseDir, request),
+            write: (text) => process.stdout.write(text),
+            commandPrefix: home ? `synara --home-dir ${shellQuote(home)}` : "synara",
+            qr: !noQr && process.stdout.isTTY === true,
+            wait: !noWait,
+          }),
+        catch: (cause) =>
+          new StartupError({
+            message: cause instanceof Error ? cause.message : "Could not create a pairing code.",
+            cause,
+          }),
+      });
+    }),
+).pipe(
+  Command.withDescription(
+    "Show a single-use code and QR code that pairs a phone, tablet or computer with this host.",
+  ),
+);
 const remoteApproveCommand = Command.make(
   "approve",
   { inviteId: Flag.string("invite-id"), deviceJkt: Flag.string("device-jkt") },
@@ -1303,6 +1332,7 @@ const remoteCommand = Command.make("remote").pipe(
   ),
   Command.withSubcommands([
     remoteListCommand,
+    remoteCodeCommand,
     remoteInviteCommand,
     remoteApproveCommand,
     remoteRejectCommand,

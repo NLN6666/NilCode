@@ -54,6 +54,7 @@ const RIGHT_DOCK_PANE_ICONS: Record<RightDockPaneKind, LucideIcon> = {
   pullRequest: GitPullRequestIcon,
   services: ServerIcon,
   subagents: BotIcon,
+  artifact: GlobeIcon,
   canvas: CanvasIcon,
   backgroundTasks: BackgroundTrayIcon,
 };
@@ -70,6 +71,7 @@ const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
   pullRequest: "git:general_environmentPullRequest",
   services: "desktop:services",
   subagents: "chat:subagents",
+  artifact: "workspace:artifactTitle",
   canvas: "workspace:canvasTitle",
   backgroundTasks: "chat:backgroundTasks",
 };

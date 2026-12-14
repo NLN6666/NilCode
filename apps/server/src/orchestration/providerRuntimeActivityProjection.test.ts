@@ -967,6 +967,54 @@ describe("provider runtime activity projection", () => {
     },
   );
 
+  it("copies the gated tool call id onto approval activities", () => {
+    const [requested] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.opened",
+        eventId: "acp-approval-request",
+        requestId: ApprovalRequestId.makeUnsafe("acp-request-1"),
+        payload: {
+          requestType: "exec_command_approval",
+          detail: "rm -rf build",
+          toolCallId: "call-rm",
+        },
+      }),
+    );
+    expect(requested).toMatchObject({
+      kind: "approval.requested",
+      payload: { requestId: "acp-request-1", requestKind: "command", toolCallId: "call-rm" },
+    });
+    const [resolved] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.resolved",
+        eventId: "acp-approval-resolved",
+        requestId: ApprovalRequestId.makeUnsafe("acp-request-1"),
+        payload: {
+          requestType: "exec_command_approval",
+          decision: "decline",
+          toolCallId: "call-rm",
+        },
+      }),
+    );
+    expect(resolved).toMatchObject({
+      kind: "approval.resolved",
+      payload: { requestId: "acp-request-1", decision: "decline", toolCallId: "call-rm" },
+    });
+    expect(() => decodeActivityAppendCommand(requested!)).not.toThrow();
+    expect(() => decodeActivityAppendCommand(resolved!)).not.toThrow();
+
+    // Events recorded before the field existed still project, without it.
+    const [legacy] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.opened",
+        eventId: "legacy-approval-request",
+        requestId: ApprovalRequestId.makeUnsafe("legacy-request-1"),
+        payload: { requestType: "exec_command_approval", detail: "ls" },
+      }),
+    );
+    expect(legacy?.payload).not.toHaveProperty("toolCallId");
+  });
+
   it("maps canonical approvals and structured user input", () => {
     const approval = projectProviderRuntimeActivities(
       runtimeEvent({
@@ -1459,6 +1507,7 @@ describe("provider runtime activity projection", () => {
               outputTokens: 40,
               cacheReadInputTokens: 800,
               cacheCreationInputTokens: 60,
+              costUSD: 0.125,
             },
             unused: { inputTokens: 0, outputTokens: 0 },
           },
@@ -1480,6 +1529,7 @@ describe("provider runtime activity projection", () => {
             totalTokens: 1_000,
             cacheReadInputTokens: 800,
             cacheCreationInputTokens: 60,
+            costUSD: 0.125,
           },
         },
       },

@@ -4,12 +4,10 @@ import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
  *
  * @module CursorAdapterLive
  */
-import * as nodePath from "node:path";
 
 import {
   ApprovalRequestId,
   type CursorModelOptions,
-  EventId,
   type ProviderComposerCapabilities,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
@@ -25,7 +23,6 @@ import {
   TurnId,
 } from "@synara/contracts";
 import {
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -34,7 +31,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Scope,
   Stream,
 } from "effect";
@@ -59,6 +55,7 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
+import { isObject } from "effect/Predicate";
 import { ServerConfig, type ServerConfigShape } from "../../config.ts";
 import { listAgentsFromFileSystem } from "../fileSystemAgentCatalog.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
@@ -79,13 +76,15 @@ import {
   selectAcpPermissionOptionId,
 } from "../acp/AcpAdapterSupport.ts";
 import {
-  acceptAcpPlanUpdate,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   readAcpUsdCost,
   resolveRequestedAcpSessionModeId,
   resolveAcpTurnInteractionMode,
   settleAcpPendingApprovalsAsCancelled,
   settleAcpPendingUserInputsAsEmptyAnswers,
+  resolveAcpSessionCwd,
+  readAcpResumeSessionId,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import type * as AcpErrors from "../acp/AcpErrors.ts";
 import { forkViaAcpRuntime } from "../acp/acpFork.ts";
@@ -96,17 +95,19 @@ import {
 import {
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
-  makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
   forkAcpTurnIdleWatchdog,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -237,7 +238,7 @@ const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.
     (acc, chunk) => acc + new TextDecoder().decode(chunk),
   );
 
-export interface CursorAdapterLiveOptions {
+export interface CursorAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
@@ -286,7 +287,7 @@ interface CursorSessionContext {
 function cursorNativeSessionRefs(
   ctx: CursorSessionContext,
 ): ProviderRuntimeEvent["providerRefs"] | undefined {
-  const sessionId = parseCursorResume(ctx.session.resumeCursor)?.sessionId;
+  const sessionId = readAcpResumeSessionId(ctx.session.resumeCursor, CURSOR_RESUME_VERSION);
   return sessionId === undefined ? undefined : { providerThreadId: sessionId };
 }
 
@@ -365,17 +366,6 @@ function withCursorPlanModePrompt(input: {
     : CURSOR_PLAN_MODE_PROMPT_PREFIX;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseCursorResume(raw: unknown): { sessionId: string } | undefined {
-  if (!isRecord(raw)) return undefined;
-  if (raw.schemaVersion !== CURSOR_RESUME_VERSION) return undefined;
-  if (typeof raw.sessionId !== "string" || !raw.sessionId.trim()) return undefined;
-  return { sessionId: raw.sessionId.trim() };
-}
-
 function describeCursorErrorCause(cause: unknown): string {
   if (cause instanceof Error) {
     return cause.message.trim();
@@ -390,7 +380,7 @@ function describeCursorAcpErrorData(data: unknown): string {
   if (typeof data === "string") {
     return data.trim();
   }
-  if (!isRecord(data)) {
+  if (!isObject(data)) {
     return "";
   }
   const detail = data.detail ?? data.details ?? data.message;
@@ -479,19 +469,6 @@ function applyRequestedSessionConfiguration<E>(input: {
   });
 }
 
-function resolveCursorSessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-): string | undefined {
-  const requestedCwd = inputCwd?.trim();
-  if (requestedCwd) {
-    return nodePath.resolve(requestedCwd);
-  }
-
-  const fallbackCwd = serverConfig.cwd.trim() || serverConfig.homeDir.trim();
-  return fallbackCwd ? nodePath.resolve(fallbackCwd) : undefined;
-}
-
 export function makeCursorAdapter(
   cursorSettings: CursorAcpRuntimeCursorSettings,
   options?: CursorAdapterLiveOptions,
@@ -521,10 +498,6 @@ export function makeCursorAdapter(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
 
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
-
     const stampRuntimeEventForInstance = (event: ProviderRuntimeEvent): ProviderRuntimeEvent => {
       const providerInstanceId = sessions.get(event.threadId)?.session.providerInstanceId;
       return stampCursorTerminalEventInstance(event, providerInstanceId);
@@ -541,31 +514,10 @@ export function makeCursorAdapter(
         ),
       ).pipe(Effect.asVoid);
 
-    const logNative = (
-      threadId: ThreadId,
-      method: string,
-      payload: unknown,
-      _source: "acp.jsonrpc" | "acp.cursor.extension",
-    ) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative, emitPlanUpdate } =
+      makeAcpSessionEvents<CursorSessionContext>(PROVIDER, nativeEventLogger, (ctx, event) =>
+        offerRuntimeEvent(ctx.lifecycleGeneration, event),
+      );
 
     // Degraded model selection is a visible-but-non-fatal condition: the session
     // keeps running on whatever model Cursor actually accepted.
@@ -684,47 +636,7 @@ export function makeCursorAdapter(
         }
       });
 
-    const emitPlanUpdate = (
-      ctx: CursorSessionContext,
-      payload: {
-        readonly explanation?: string | null;
-        readonly plan: ReadonlyArray<{
-          readonly step: string;
-          readonly status: "pending" | "inProgress" | "completed";
-        }>;
-      },
-      rawPayload: unknown,
-      source: "acp.jsonrpc" | "acp.cursor.extension",
-      method: string,
-    ) =>
-      Effect.gen(function* () {
-        if (!acceptAcpPlanUpdate(ctx, payload)) return;
-        yield* offerRuntimeEvent(
-          ctx.lifecycleGeneration,
-          makeAcpPlanUpdatedEvent({
-            stamp: yield* makeEventStamp(),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: ctx.activeTurnId,
-            payload,
-            source,
-            method,
-            rawPayload,
-          }),
-        );
-      });
-
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<CursorSessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (ctx: CursorSessionContext) =>
       Effect.gen(function* () {
@@ -772,7 +684,7 @@ export function makeCursorAdapter(
               issue: `Expected provider '${PROVIDER}' but received '${input.provider}'.`,
             });
           }
-          const cwd = resolveCursorSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -809,7 +721,7 @@ export function makeCursorAdapter(
           );
           let ctx!: CursorSessionContext;
 
-          const resumeSessionId = parseCursorResume(input.resumeCursor)?.sessionId;
+          const resumeSessionId = readAcpResumeSessionId(input.resumeCursor, CURSOR_RESUME_VERSION);
           const acpNativeLoggers = makeAcpNativeLoggers({
             nativeEventLogger,
             provider: PROVIDER,
@@ -874,12 +786,7 @@ export function makeCursorAdapter(
           const started = yield* Effect.gen(function* () {
             yield* acp.handleExtRequest("cursor/ask_question", CursorAskQuestionRequest, (params) =>
               Effect.gen(function* () {
-                yield* logNative(
-                  input.threadId,
-                  "cursor/ask_question",
-                  params,
-                  "acp.cursor.extension",
-                );
+                yield* logNative(input.threadId, "cursor/ask_question", params);
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
                 const runtimeRequestId = RuntimeRequestId.makeUnsafe(requestId);
                 const answers = yield* Deferred.make<ProviderUserInputAnswers>();
@@ -914,12 +821,7 @@ export function makeCursorAdapter(
             );
             yield* acp.handleExtRequest("cursor/create_plan", CursorCreatePlanRequest, (params) =>
               Effect.gen(function* () {
-                yield* logNative(
-                  input.threadId,
-                  "cursor/create_plan",
-                  params,
-                  "acp.cursor.extension",
-                );
+                yield* logNative(input.threadId, "cursor/create_plan", params);
                 const turnId = ctx?.activeTurnId;
                 const activePromptFiber = ctx?.activePromptFiber;
                 const planMarkdown = extractPlanMarkdown(params);
@@ -950,12 +852,7 @@ export function makeCursorAdapter(
             );
             const handleCursorUpdateTodos = (params: typeof CursorUpdateTodosRequest.Type) =>
               Effect.gen(function* () {
-                yield* logNative(
-                  input.threadId,
-                  "cursor/update_todos",
-                  params,
-                  "acp.cursor.extension",
-                );
+                yield* logNative(input.threadId, "cursor/update_todos", params);
                 if (ctx) {
                   yield* emitPlanUpdate(
                     ctx,
@@ -978,12 +875,7 @@ export function makeCursorAdapter(
             );
             yield* acp.handleRequestPermission((params) =>
               Effect.gen(function* () {
-                yield* logNative(
-                  input.threadId,
-                  "session/request_permission",
-                  params,
-                  "acp.jsonrpc",
-                );
+                yield* logNative(input.threadId, "session/request_permission", params);
                 const policyOutcome = resolveAcpPermissionPolicy({
                   runtimeMode: input.runtimeMode,
                   interactionMode: ctx?.activeInteractionMode,
@@ -1158,27 +1050,11 @@ export function makeCursorAdapter(
                     }
                     return;
                   case "PlanUpdated":
-                    yield* logNative(
-                      ctx.threadId,
-                      "session/update",
-                      event.rawPayload,
-                      "acp.jsonrpc",
-                    );
-                    yield* emitPlanUpdate(
-                      ctx,
-                      event.payload,
-                      event.rawPayload,
-                      "acp.jsonrpc",
-                      "session/update",
-                    );
+                    yield* logNative(ctx.threadId, "session/update", event.rawPayload);
+                    yield* emitPlanUpdate(ctx, event.payload, event.rawPayload);
                     return;
                   case "ToolCallUpdated":
-                    yield* logNative(
-                      ctx.threadId,
-                      "session/update",
-                      event.rawPayload,
-                      "acp.jsonrpc",
-                    );
+                    yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                     const failedToolDetail = readAcpFailedToolDetail(event.toolCall);
                     if (failedToolDetail !== undefined && ctx.activeTurnId !== undefined) {
                       ctx.activeTurnFailedToolDetail = failedToolDetail;
@@ -1196,12 +1072,7 @@ export function makeCursorAdapter(
                     );
                     return;
                   case "ContentDelta":
-                    yield* logNative(
-                      ctx.threadId,
-                      "session/update",
-                      event.rawPayload,
-                      "acp.jsonrpc",
-                    );
+                    yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                     yield* offerRuntimeEvent(
                       input.lifecycleGeneration,
                       makeAcpContentDeltaEvent({
@@ -1217,12 +1088,7 @@ export function makeCursorAdapter(
                     );
                     return;
                   case "UsageUpdated":
-                    yield* logNative(
-                      ctx.threadId,
-                      "session/update",
-                      event.rawPayload,
-                      "acp.jsonrpc",
-                    );
+                    yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                     ctx.latestContextUsage = event.usage;
                     recordCursorSessionCost(ctx, event.cost);
                     yield* offerRuntimeEvent(
@@ -1575,18 +1441,21 @@ export function makeCursorAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpTurnIdleWatchdog({
-          idleTimeoutMs: CURSOR_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: CURSOR_TURN_WATCHDOG_INTERVAL_MS,
-          scope: ctx.scope,
-          isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
-          isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
-          lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
-          touchActivity: () => {
-            ctx.lastTurnActivityAt = Date.now();
-          },
-          onIdleTimeout: (idleMs) => failCursorTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, CURSOR_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpTurnIdleWatchdog({
+            idleTimeoutMs,
+            checkIntervalMs: CURSOR_TURN_WATCHDOG_INTERVAL_MS,
+            scope: ctx.scope,
+            isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
+            isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
+            lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
+            touchActivity: () => {
+              ctx.lastTurnActivityAt = Date.now();
+            },
+            onIdleTimeout: (idleMs) => failCursorTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,
@@ -1931,8 +1800,8 @@ export function makeCursorAdapter(
 
     const forkThread: NonNullable<CursorAdapterShape["forkThread"]> = (input) =>
       Effect.gen(function* () {
-        const sourceCwd = resolveCursorSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
-        const targetCwd = resolveCursorSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
+        const sourceCwd = resolveAcpSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
+        const targetCwd = resolveAcpSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
         if (!sourceCwd || !targetCwd) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -1966,7 +1835,10 @@ export function makeCursorAdapter(
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
-              const sourceSessionId = parseCursorResume(input.sourceResumeCursor)?.sessionId;
+              const sourceSessionId = readAcpResumeSessionId(
+                input.sourceResumeCursor,
+                CURSOR_RESUME_VERSION,
+              );
               if (!sourceSessionId) {
                 return yield* new ProviderAdapterValidationError({
                   provider: PROVIDER,

@@ -49,11 +49,11 @@ import {
   Result,
   Schema,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { makeEffectProcessCommand } from "../../platform/effectProcessRuntime.ts";
-import { SERVER_DESKTOP_FLAVOR } from "../../betaFeatureGate.ts";
 
 import {
   CODEX_CLI_UNPARSEABLE_VERSION_MESSAGE,
@@ -79,8 +79,8 @@ import {
   resolveCursorAgentBinaryPath,
 } from "../acp/CursorAcpCommand";
 import { hasDroidApiKeyEnv, resolveDroidCliBinaryPath } from "../acp/DroidAcpSupport";
+import { withAntigravityFileTokenStore } from "../antigravityCli";
 import { hasGrokApiKeyEnv } from "../acp/GrokAcpSupport";
-import { resolveOmpCliBinaryPath } from "../acp/OmpAcpSupport";
 import {
   hasDevinApiKeyEnv,
   readDevinStoredCredentials,
@@ -2270,84 +2270,6 @@ export const makeCheckOhMyPiProviderStatus = (
 
 export const checkOhMyPiProviderStatus = makeCheckOhMyPiProviderStatus();
 
-/** Beta uses upstream's ACP runtime, not the fork's managed native overlay. */
-export const checkOmpBetaProviderStatus = (
-  agentDir?: string,
-  binaryPath?: string,
-  env: NodeJS.ProcessEnv = providerCommandEnv(OMP_PROVIDER),
-): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.gen(function* () {
-    const checkedAt = new Date().toISOString();
-    const executable = resolveOmpCliBinaryPath(nonEmptyTrimmed(binaryPath) ?? undefined, { env });
-    const versionProbe = yield* probeProviderCliVersion(
-      runProviderCommand(executable, ["--version"], { env }).pipe(
-        Effect.flatMap((result) =>
-          isWindowsShellCommandMissingResult({ code: result.code, stderr: result.stderr })
-            ? Effect.fail(new Error(`spawn ${executable} ENOENT`))
-            : Effect.succeed(result),
-        ),
-      ),
-      DEFAULT_TIMEOUT_MS,
-    );
-    if (versionProbe.outcome === "missing" || versionProbe.outcome === "failure") {
-      const cause = versionProbe.cause;
-      return {
-        provider: OMP_PROVIDER,
-        instanceId: OMP_PROVIDER,
-        driver: OMP_PROVIDER,
-        status: "error",
-        available: false,
-        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
-        authStatus: "unknown",
-        checkedAt,
-        message:
-          versionProbe.outcome === "missing"
-            ? "OMP CLI (`omp`) is not on PATH. Install it to use the OMP provider."
-            : `OMP CLI health check failed: ${cause instanceof Error ? cause.message : String(cause)}.`,
-      } satisfies ServerProviderStatus;
-    }
-    if (versionProbe.outcome === "timeout") {
-      return {
-        provider: OMP_PROVIDER,
-        instanceId: OMP_PROVIDER,
-        driver: OMP_PROVIDER,
-        status: "error",
-        available: false,
-        authStatus: "unknown",
-        checkedAt,
-        message: "OMP CLI health check timed out before Synara could verify the installed version.",
-      } satisfies ServerProviderStatus;
-    }
-    if (versionProbe.outcome === "nonzero") {
-      const detail = detailFromResult(versionProbe.result);
-      return {
-        provider: OMP_PROVIDER,
-        instanceId: OMP_PROVIDER,
-        driver: OMP_PROVIDER,
-        status: "error",
-        available: false,
-        authStatus: "unknown",
-        checkedAt,
-        message: detail ? `OMP CLI health check failed. ${detail}` : "OMP CLI health check failed.",
-      } satisfies ServerProviderStatus;
-    }
-    const version = versionProbe.result;
-    const configuredAgentDir = nonEmptyTrimmed(agentDir);
-    return {
-      provider: OMP_PROVIDER,
-      instanceId: OMP_PROVIDER,
-      driver: OMP_PROVIDER,
-      status: "ready" as const,
-      available: true,
-      authStatus: "unknown",
-      version: parseGenericCliVersion(`${version.stdout}\n${version.stderr}`),
-      checkedAt,
-      message: configuredAgentDir
-        ? `OMP CLI is installed. Synara will use the OMP agent dir ${configuredAgentDir}.`
-        : "OMP CLI is installed. Configure provider credentials inside the OMP app as needed.",
-    } satisfies ServerProviderStatus;
-  });
-
 // ── Antigravity CLI health check ──────────────────────────────────
 
 export const checkAntigravityProviderStatus = (
@@ -2362,14 +2284,15 @@ export const checkAntigravityProviderStatus = (
     const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
     if (!prepared.ok)
       return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
-    const probeEnv = {
+    // An account on agy's file store is checked as if over SSH, like its sign-in and chats.
+    const probeEnv = withAntigravityFileTokenStore({
       ...prepared.env,
       NO_BROWSER: "true",
       // Health probes are read-only. Prevent Antigravity from starting its
       // detached updater, which can flash a console on Windows when Synara
       // refreshes provider status (#1029).
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    };
+    });
     const versionProbe = yield* probeProviderCliVersion(
       runAntigravityCommand(["--version"], executable, probeEnv),
       DEFAULT_TIMEOUT_MS,
@@ -2455,16 +2378,29 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
+    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
+    // definitive unauthenticated answer instead of unknown, so the composer fallback and
+    // the send path do not treat a signed-out provider as usable.
+    const probeOutput =
+      Result.isSuccess(models) && Option.isSome(models.success)
+        ? `${models.success.value.stdout}
+${models.success.value.stderr}`
+        : "";
+    const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
+      probeOutput,
+    );
     return {
       provider: ANTIGRAVITY_PROVIDER,
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: true,
-      authStatus: "unknown",
+      available: !signedOut,
+      authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
-      message: "Antigravity CLI is installed, but Synara could not verify login by listing models.",
+      message: signedOut
+        ? "Antigravity CLI is installed but not signed in. Sign in to use it."
+        : "Antigravity CLI is installed, but Synara could not verify login by listing models.",
     } satisfies ServerProviderStatus;
   });
 
@@ -3273,6 +3209,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         new Map(),
       );
       const refreshFiberRef = yield* Ref.make<Fiber.Fiber<ProviderStatuses, never> | null>(null);
+      // Serializes claiming and clearing the shared refresh fiber, so two callers
+      // cannot both fork one and a finished fiber cannot clear its successor.
+      const refreshFiberLock = yield* Semaphore.make(1);
       const refreshNeedsFollowUpRef = yield* Ref.make(false);
       const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
         makeAlreadyRunningError: (provider) =>
@@ -3434,15 +3373,8 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       const applyVolatileProviderState = Effect.fn("applyVolatileProviderState")(function* (
         status: ServerProviderStatus,
       ) {
-        // A cached native-overlay verdict from an older Beta build cannot
-        // describe Beta's upstream ACP adapter.
-        let statusForFlavor = status;
-        if (SERVER_DESKTOP_FLAVOR === "beta" && status.provider === OMP_PROVIDER) {
-          const { ompPolicy: _oldPolicy, ...withoutPolicy } = status;
-          statusForFlavor = withoutPolicy;
-        }
         const statusWithOmpRuntime = projectVolatileOmpRuntimeStatus(
-          statusForFlavor,
+          status,
           getOmpRuntimeStatus(),
         );
         const updateStates = yield* Ref.get(updateStatesRef);
@@ -3728,12 +3660,10 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
                   );
                 }
                 const agentDir = readInstanceConfigString(instance, "agentDir");
-                return SERVER_DESKTOP_FLAVOR === "beta"
-                  ? checkOmpBetaProviderStatus(agentDir, binaryPath, probe.env)
-                  : makeCheckOhMyPiProviderStatus(binaryPath, {
-                      env: probe.env,
-                      ...(agentDir ? { agentDir } : {}),
-                    });
+                return makeCheckOhMyPiProviderStatus(binaryPath, {
+                  env: probe.env,
+                  ...(agentDir ? { agentDir } : {}),
+                });
               }),
             );
           }
@@ -3832,6 +3762,8 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       // Keep a single refresh in flight so repeated config reads do not spawn
       // overlapping CLI probes while the cache already gives us a usable answer.
       function ensureRefreshFiber(): Effect.Effect<Fiber.Fiber<ProviderStatuses, never>> {
+        // The scope owns the probe as soon as it forks. Register it even if
+        // this particular caller is interrupted before it can join.
         return Effect.gen(function* () {
           const inFlight = yield* Ref.get(refreshFiberRef);
           if (inFlight) {
@@ -3857,7 +3789,13 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                yield* Ref.set(refreshFiberRef, null);
+                // Waits for the claim that forked this fiber to install it, then
+                // clears the slot only if it still holds this fiber.
+                yield* Effect.withFiber((self) =>
+                  refreshFiberLock.withPermits(1)(
+                    Ref.update(refreshFiberRef, (current) => (current === self ? null : current)),
+                  ),
+                );
                 if (!(yield* Ref.getAndSet(refreshNeedsFollowUpRef, false))) {
                   return;
                 }
@@ -3875,7 +3813,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           );
           yield* Ref.set(refreshFiberRef, refreshFiber);
           return refreshFiber;
-        });
+        }).pipe(Effect.uninterruptible, refreshFiberLock.withPermits(1));
       }
 
       // New-chat defaults change with every composer pick and never affect

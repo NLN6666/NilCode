@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
-  SYNARA_BETA_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_PRODUCTION_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 describe("design canvas access", () => {
-  it.each([SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_BETA_BUNDLE_ID])(
+  it.each([SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_REMOTE_BUNDLE_ID])(
     "is granted on %s without Synara Pro",
     (bundleId) => {
       vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);

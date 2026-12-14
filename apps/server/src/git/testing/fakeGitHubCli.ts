@@ -46,6 +46,7 @@ export interface FakeGhScenario {
     baseRefName: string;
     headRefName: string;
     state?: "open" | "closed" | "merged";
+    isDraft?: boolean;
     isCrossRepository?: boolean;
     headRepositoryNameWithOwner?: string | null;
     headRepositoryOwnerLogin?: string | null;
@@ -404,6 +405,10 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
       getPullRequestDiff: (input) => {
         ghCalls.push(`pr diff ${input.number} --repo ${input.repository}`);
         return Effect.succeed(scenario.pullRequestDiff ?? { patch: "", truncated: false });
+      },
+      updatePullRequestBranch: (input) => {
+        ghCalls.push(`pr update-branch ${input.number} --repo ${input.repository}`);
+        return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
       },
       runPullRequestAction: (input) => {
         ghCalls.push(

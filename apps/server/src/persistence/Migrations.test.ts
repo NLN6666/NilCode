@@ -221,7 +221,10 @@ layer("reconcileMigrationLineage", (it) => {
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149],
+        [
+          136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
+          154, 155, 156, 157, 158, 159,
+        ],
       );
       assert.deepStrictEqual(yield* read(), before);
       assert.deepStrictEqual(
@@ -804,6 +807,16 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
+        [150, "SynMate"],
+        [151, "SynMateMessageState"],
+        [152, "SynMateApprovalRules"],
+        [153, "InboxChatRecaps"],
+        [154, "ImportedScopedAuth"],
+        [155, "ArchivedAntigravityUsageIdentity"],
+        [156, "AutomationWatchGate"],
+        [157, "MateMemoryCapture"],
+        [158, "ShellSnapshotRevision"],
+        [159, "MateParallelTasks"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -905,6 +918,16 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 147, name: "ProjectionThreadSessionSteering" },
           { migration_id: 148, name: "AgentGatewayOperationWaves" },
           { migration_id: 149, name: "ManagedAttachmentThumbnailQuota" },
+          { migration_id: 150, name: "SynMate" },
+          { migration_id: 151, name: "SynMateMessageState" },
+          { migration_id: 152, name: "SynMateApprovalRules" },
+          { migration_id: 153, name: "InboxChatRecaps" },
+          { migration_id: 154, name: "ImportedScopedAuth" },
+          { migration_id: 155, name: "ArchivedAntigravityUsageIdentity" },
+          { migration_id: 156, name: "AutomationWatchGate" },
+          { migration_id: 157, name: "MateMemoryCapture" },
+          { migration_id: 158, name: "ShellSnapshotRevision" },
+          { migration_id: 159, name: "MateParallelTasks" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1086,6 +1109,16 @@ agentGatewayRetentionLegacyLayer(
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
+          [150, "SynMate"],
+          [151, "SynMateMessageState"],
+          [152, "SynMateApprovalRules"],
+          [153, "InboxChatRecaps"],
+          [154, "ImportedScopedAuth"],
+          [155, "ArchivedAntigravityUsageIdentity"],
+          [156, "AutomationWatchGate"],
+          [157, "MateMemoryCapture"],
+          [158, "ShellSnapshotRevision"],
+          [159, "MateParallelTasks"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1230,6 +1263,16 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
+        [150, "SynMate"],
+        [151, "SynMateMessageState"],
+        [152, "SynMateApprovalRules"],
+        [153, "InboxChatRecaps"],
+        [154, "ImportedScopedAuth"],
+        [155, "ArchivedAntigravityUsageIdentity"],
+        [156, "AutomationWatchGate"],
+        [157, "MateMemoryCapture"],
+        [158, "ShellSnapshotRevision"],
+        [159, "MateParallelTasks"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1315,6 +1358,16 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
+          [150, "SynMate"],
+          [151, "SynMateMessageState"],
+          [152, "SynMateApprovalRules"],
+          [153, "InboxChatRecaps"],
+          [154, "ImportedScopedAuth"],
+          [155, "ArchivedAntigravityUsageIdentity"],
+          [156, "AutomationWatchGate"],
+          [157, "MateMemoryCapture"],
+          [158, "ShellSnapshotRevision"],
+          [159, "MateParallelTasks"],
         ],
       );
 
@@ -1454,6 +1507,16 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
+        [150, "SynMate"],
+        [151, "SynMateMessageState"],
+        [152, "SynMateApprovalRules"],
+        [153, "InboxChatRecaps"],
+        [154, "ImportedScopedAuth"],
+        [155, "ArchivedAntigravityUsageIdentity"],
+        [156, "AutomationWatchGate"],
+        [157, "MateMemoryCapture"],
+        [158, "ShellSnapshotRevision"],
+        [159, "MateParallelTasks"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1535,6 +1598,16 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
+          [150, "SynMate"],
+          [151, "SynMateMessageState"],
+          [152, "SynMateApprovalRules"],
+          [153, "InboxChatRecaps"],
+          [154, "ImportedScopedAuth"],
+          [155, "ArchivedAntigravityUsageIdentity"],
+          [156, "AutomationWatchGate"],
+          [157, "MateMemoryCapture"],
+          [158, "ShellSnapshotRevision"],
+          [159, "MateParallelTasks"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`
@@ -2141,6 +2214,16 @@ describe("released analytics migration upgrades", () => {
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
+        [150, "SynMate"],
+        [151, "SynMateMessageState"],
+        [152, "SynMateApprovalRules"],
+        [153, "InboxChatRecaps"],
+        [154, "ImportedScopedAuth"],
+        [155, "ArchivedAntigravityUsageIdentity"],
+        [156, "AutomationWatchGate"],
+        [157, "MateMemoryCapture"],
+        [158, "ShellSnapshotRevision"],
+        [159, "MateParallelTasks"],
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT thread_id, advisor_enabled FROM projection_threads ORDER BY thread_id`,
@@ -2251,8 +2334,22 @@ describe("released analytics migration upgrades", () => {
             [147, "ProjectionThreadSessionSteering"],
             [148, "AgentGatewayOperationWaves"],
             [149, "ManagedAttachmentThumbnailQuota"],
+            [150, "SynMate"],
+            [151, "SynMateMessageState"],
+            [152, "SynMateApprovalRules"],
+            [153, "InboxChatRecaps"],
+            [154, "ImportedScopedAuth"],
+            [155, "ArchivedAntigravityUsageIdentity"],
+            [156, "AutomationWatchGate"],
+            [157, "MateMemoryCapture"],
+            [158, "ShellSnapshotRevision"],
+            [159, "MateParallelTasks"],
           ]);
-          assert.deepStrictEqual(yield* sql`SELECT * FROM usage_analytics_deleted_tokens`, archive);
+          // Migration 155 adds the Antigravity digest column; archived rows keep it NULL.
+          assert.deepStrictEqual(
+            yield* sql`SELECT * FROM usage_analytics_deleted_tokens`,
+            archive.map((row) => ({ ...row, antigravity_session_digest: null })),
+          );
           assert.include(yield* tableColumnNames(sql, "projection_projects"), "browser_sharing");
           assert.include(yield* projectionThreadsColumnNames(sql), "advisor_enabled");
           assert.deepStrictEqual(
@@ -2283,7 +2380,11 @@ describe("released analytics migration upgrades", () => {
             );
           }
           assert.deepStrictEqual(yield* runMigrations(), []);
-          assert.deepStrictEqual(yield* sql`SELECT * FROM usage_analytics_deleted_tokens`, archive);
+          // Migration 155 adds the Antigravity digest column; archived rows keep it NULL.
+          assert.deepStrictEqual(
+            yield* sql`SELECT * FROM usage_analytics_deleted_tokens`,
+            archive.map((row) => ({ ...row, antigravity_session_digest: null })),
+          );
         }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
     );
   }

@@ -32,11 +32,15 @@ export interface ProEntitlement {
 
 export interface ProEntitlementSource {
   current(): ProEntitlement;
+  /** Identifies private local data. Never sent to clients. */
+  identity?(): { apiIssuer: string; userId: string; organizationId: string | null } | null;
   refresh(): Promise<void>;
   /** The local session is gone: lock now, before the refresh confirms it. */
   signedOut(): void;
   /** A billing status the app read elsewhere (Settings); never grants on its own. */
   observe(status: AccountBillingStatus): void;
+  /** Resolves once a billing read already in flight has settled; never starts one. */
+  settled?(): Promise<void>;
 }
 
 const UNREGISTERED: ProEntitlement = { pro: false, reason: "unverified", validUntil: null };
@@ -47,6 +51,10 @@ const listeners = new Set<() => void>();
 export function registerProEntitlement(next: ProEntitlementSource | undefined): void {
   source = next;
   emitProEntitlementChange();
+}
+
+export function currentAccountIdentity() {
+  return source?.identity?.() ?? null;
 }
 
 export function currentProEntitlement(): ProEntitlement {
@@ -72,6 +80,15 @@ export function emitProEntitlementChange(): void {
     } catch {
       // A reader's failure must not stop the others from hearing the change.
     }
+  }
+}
+
+/** Waits for a billing read already in flight, if any; never starts one and never rejects. */
+export async function settledProEntitlement(): Promise<void> {
+  try {
+    await source?.settled?.();
+  } catch {
+    // The last decision stands.
   }
 }
 

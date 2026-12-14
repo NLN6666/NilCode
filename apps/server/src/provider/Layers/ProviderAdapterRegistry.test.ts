@@ -22,15 +22,12 @@ import { GrokAdapter, GrokAdapterShape } from "../Services/GrokAdapter.ts";
 import { OpenCodeAdapter, OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import { OhMyPiAdapter, OhMyPiAdapterShape } from "../Services/OhMyPiAdapter.ts";
 import { PiAdapter, PiAdapterShape } from "../Services/PiAdapter.ts";
-import { OmpAdapter, OmpAdapterShape } from "../Services/OmpAdapter.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
 import {
-  makeProviderAdapterRegistryLive,
   ProviderAdapterRegistryLive,
 } from "./ProviderAdapterRegistry.ts";
 import { ProviderAdapterProcessError, ProviderUnsupportedError } from "../Errors.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SERVER_DESKTOP_FLAVOR } from "../../betaFeatureGate.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 
 const asProviderInstanceId = (value: string): ProviderInstanceId => value as ProviderInstanceId;
@@ -188,13 +185,6 @@ const fakeOhMyPiAdapter: OhMyPiAdapterShape = {
   stopLaunchService: vi.fn(),
   restartLaunchService: vi.fn(),
 };
-const fakeOmpAdapter: OmpAdapterShape = {
-  ...fakePiAdapter,
-  provider: "omp",
-  listSessions: vi.fn(),
-  capabilities: { sessionModelSwitch: "restart-session" },
-};
-
 const fakeAntigravityAdapter: AntigravityAdapterShape = {
   provider: "antigravity",
   capabilities: { sessionModelSwitch: "restart-session" },
@@ -212,15 +202,10 @@ const fakeAntigravityAdapter: AntigravityAdapterShape = {
   streamEvents: Stream.empty,
 };
 
-const registryLayer = (
-  codexAdapter = fakeCodexAdapter,
-  flavor: typeof SERVER_DESKTOP_FLAVOR = SERVER_DESKTOP_FLAVOR,
-) =>
+const registryLayer = (codexAdapter = fakeCodexAdapter) =>
   Layer.mergeAll(
     Layer.provide(
-      flavor === SERVER_DESKTOP_FLAVOR
-        ? ProviderAdapterRegistryLive
-        : makeProviderAdapterRegistryLive(flavor),
+      ProviderAdapterRegistryLive,
       Layer.mergeAll(
         Layer.succeed(CodexAdapter, codexAdapter),
         Layer.succeed(ClaudeAdapter, fakeClaudeAdapter),
@@ -231,7 +216,6 @@ const registryLayer = (
         Layer.succeed(DroidAdapter, fakeDroidAdapter),
         Layer.succeed(OpenCodeAdapter, fakeOpenCodeAdapter),
         Layer.succeed(OhMyPiAdapter, fakeOhMyPiAdapter),
-        Layer.succeed(OmpAdapter, fakeOmpAdapter),
         Layer.succeed(PiAdapter, fakePiAdapter),
         ServerSettingsService.layerTest({
           providerInstances: {
@@ -257,26 +241,17 @@ const registryLayer = (
 
 const layer = it.layer(registryLayer());
 
-for (const [flavor, expectedSwitch] of [
-  ["production", "in-session"],
-  ["development", "in-session"],
-  ["unknown", "in-session"],
-  ["canary", "in-session"],
-  ["cua", "in-session"],
-  ["beta", "restart-session"],
-] as const) {
-  it.effect(`${flavor} exposes exactly one OMP implementation with its own session semantics`, () =>
-    Effect.gen(function* () {
-      const registry = yield* ProviderAdapterRegistry;
-      const omp = yield* registry.getByProvider("omp");
-      assert.equal(omp.capabilities.sessionModelSwitch, expectedSwitch);
-      assert.equal(
-        (yield* registry.listProviders()).filter((provider) => provider === "omp").length,
-        1,
-      );
-    }).pipe(Effect.provide(registryLayer(fakeCodexAdapter, flavor))),
-  );
-}
+it.effect("exposes exactly one OMP implementation, the native in-session one", () =>
+  Effect.gen(function* () {
+    const registry = yield* ProviderAdapterRegistry;
+    const omp = yield* registry.getByProvider("omp");
+    assert.equal(omp.capabilities.sessionModelSwitch, "in-session");
+    assert.equal(
+      (yield* registry.listProviders()).filter((provider) => provider === "omp").length,
+      1,
+    );
+  }).pipe(Effect.provide(registryLayer(fakeCodexAdapter))),
+);
 
 layer("ProviderAdapterRegistryLive", (it) => {
   it.effect("resolves a registered provider adapter", () =>
@@ -300,7 +275,7 @@ layer("ProviderAdapterRegistryLive", (it) => {
       assert.equal(grok, fakeGrokAdapter);
       assert.equal(droid, fakeDroidAdapter);
       assert.equal(opencode, fakeOpenCodeAdapter);
-      assert.equal(omp, SERVER_DESKTOP_FLAVOR === "beta" ? fakeOmpAdapter : fakeOhMyPiAdapter);
+      assert.equal(omp, fakeOhMyPiAdapter);
       assert.equal(pi, fakePiAdapter);
 
       const providers = yield* registry.listProviders();
@@ -603,7 +578,7 @@ for (const adapter of [
   fakeGrokAdapter,
   fakeDroidAdapter,
   fakeOpenCodeAdapter,
-  SERVER_DESKTOP_FLAVOR === "beta" ? fakeOmpAdapter : fakeOhMyPiAdapter,
+  fakeOhMyPiAdapter,
 ]) {
   it.effect(`preserves membership probes for ${adapter.provider} without a retained probe`, () =>
     Effect.gen(function* () {

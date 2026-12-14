@@ -172,6 +172,16 @@ import Migration0146 from "./Migrations/146_ProjectionThreadsPullRequestLinks.ts
 import Migration0147 from "./Migrations/147_ProjectionThreadSessionSteering.ts";
 import Migration0148 from "./Migrations/148_AgentGatewayOperationWaves.ts";
 import Migration0149 from "./Migrations/149_ManagedAttachmentThumbnailQuota.ts";
+import Migration0150 from "./Migrations/150_SynMate.ts";
+import Migration0151 from "./Migrations/151_SynMateMessageState.ts";
+import Migration0152 from "./Migrations/152_SynMateApprovalRules.ts";
+import Migration0153 from "./Migrations/153_InboxChatRecaps.ts";
+import Migration0154 from "./Migrations/154_ImportedScopedAuth.ts";
+import Migration0155 from "./Migrations/155_ArchivedAntigravityUsageIdentity.ts";
+import Migration0156 from "./Migrations/156_AutomationWatchGate.ts";
+import Migration0157 from "./Migrations/157_MateMemoryCapture.ts";
+import Migration0158 from "./Migrations/158_ShellSnapshotRevision.ts";
+import Migration0159 from "./Migrations/159_MateParallelTasks.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -337,6 +347,16 @@ export const migrationEntries = [
   [147, "ProjectionThreadSessionSteering", Migration0147],
   [148, "AgentGatewayOperationWaves", Migration0148],
   [149, "ManagedAttachmentThumbnailQuota", Migration0149],
+  [150, "SynMate", Migration0150],
+  [151, "SynMateMessageState", Migration0151],
+  [152, "SynMateApprovalRules", Migration0152],
+  [153, "InboxChatRecaps", Migration0153],
+  [154, "ImportedScopedAuth", Migration0154],
+  [155, "ArchivedAntigravityUsageIdentity", Migration0155],
+  [156, "AutomationWatchGate", Migration0156],
+  [157, "MateMemoryCapture", Migration0157],
+  [158, "ShellSnapshotRevision", Migration0158],
+  [159, "MateParallelTasks", Migration0159],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -597,6 +617,68 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     historicalId: 147,
     historicalName: "ManagedAttachmentThumbnailQuota",
     currentId: 149,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    // Released main 2.0.0+ used 148–157 for Mates and later work. Fork slots 148/149 are the
+    // gateway waves and thumbnail quota, so every later upstream migration sits two slots higher.
+    historicalId: 148,
+    historicalName: "SynMate",
+    currentId: 150,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 149,
+    historicalName: "SynMateMessageState",
+    currentId: 151,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 150,
+    historicalName: "SynMateApprovalRules",
+    currentId: 152,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 151,
+    historicalName: "InboxChatRecaps",
+    currentId: 153,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 152,
+    historicalName: "ImportedScopedAuth",
+    currentId: 154,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 153,
+    historicalName: "ArchivedAntigravityUsageIdentity",
+    currentId: 155,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 154,
+    historicalName: "AutomationWatchGate",
+    currentId: 156,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 155,
+    historicalName: "MateMemoryCapture",
+    currentId: 157,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 156,
+    historicalName: "ShellSnapshotRevision",
+    currentId: 158,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    historicalId: 157,
+    historicalName: "MateParallelTasks",
+    currentId: 159,
     historicalSlotRequiresRerun: true,
   },
 ];

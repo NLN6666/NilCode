@@ -27,7 +27,6 @@ import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
   CommandId,
-  INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
@@ -146,6 +145,8 @@ import { DaemonBroker } from "../../daemon/Services/Broker.ts";
 import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
+import { makeVisualInputs } from "../visualInputs.ts";
+import { makeArtifactTools } from "../artifactTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
@@ -154,6 +155,9 @@ import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { pruneProjectedArchivedManagedWorktrees } from "../../managedWorktrees.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
+import { MateService } from "../../mates/Services/MateService.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
+import { makeMateTools } from "../mateTools.ts";
 
 const providerInstanceAvailability = (
   instance: ReturnType<typeof deriveProviderInstances>[number],
@@ -212,6 +216,9 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationService = yield* AutomationService;
   const mcpConnectors = Option.getOrUndefined(yield* Effect.serviceOption(McpConnectors));
   const projectAgentService = yield* ProjectAgentService;
+  // Mates (Beta): optional so gateway tests and Stable builds run without it.
+  const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+  const matesOn = () => mateService !== undefined && isServerMatesEnabled();
   const todoService = yield* TodoService;
   const git = yield* GitCore;
   const gitManager = yield* GitManager;
@@ -374,6 +381,17 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
+      // SynMate full control: a mate chat whose turn traces back to the user's own request may
+      // drive any chat (Settings → Mates can turn this off). Everything else keeps the checks.
+      if (matesOn() && caller.id && caller.id !== target.id) {
+        const control = yield* mateService!
+          .fullControlFor({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (control) return;
+      }
       if (runtimeModeEscalatesPrivilege(caller.runtimeMode, target.runtimeMode)) {
         return yield* Effect.fail(
           new ToolInputError(
@@ -480,6 +498,14 @@ export const makeAgentGateway = Effect.gen(function* () {
           attachments: attachmentRepository,
           serverConfig,
           createThreads: runCreateThreads,
+          ...(mateService
+            ? {
+                delegatedSources: mateService.delegatedSources,
+                isMateProject: mateService.isMateProject,
+                ownerNote: mateService.ownerNote,
+                selfStartRefusal: mateService.selfStartRefusal,
+              }
+            : {}),
         })
       : null;
   if (hubGateway && projectRepository && isServerGroupsEnabled()) {
@@ -788,6 +814,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 projectionTurns,
                 callerThreadId: caller.id,
                 callerTurnId: context.callerTurnId,
+                ...(mateService ? { delegatedSources: mateService.delegatedSources } : {}),
                 ...(args.contextMessageIds !== undefined
                   ? {
                       contextMessageIds: yield* Effect.try({
@@ -813,12 +840,19 @@ export const makeAgentGateway = Effect.gen(function* () {
         const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
           requested: modeArg,
           target,
-          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
           selfSend: !context.remoteCaller && target.id === context.callerThreadId,
         });
+        // The id must not depend on live state: `auto` resolves to steer or queue by whether
+        // the target is mid-turn, and a retry after that turn ended must still find the first
+        // delivery. `auto` keeps the "queue" token it always resolved to for Hub follow-ups.
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
-              { sourceMessages, targetThreadId: target.id, message, dispatchMode },
+              {
+                sourceMessages,
+                targetThreadId: target.id,
+                message,
+                dispatchMode: modeArg === "auto" ? "queue" : modeArg,
+              },
               40,
             )
           : randomUUID();
@@ -918,6 +952,13 @@ export const makeAgentGateway = Effect.gen(function* () {
           ),
           Effect.mapError((error) => new ToolInputError(errorText(error))),
         );
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+            action: "message",
+          });
+        }
         return mcpToolResultJson({ threadId: target.id, dispatched: dispatchMode });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
   };
@@ -956,6 +997,13 @@ export const makeAgentGateway = Effect.gen(function* () {
             createdAt: isoNow(),
           })
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+            action: "interrupt",
+          });
+        }
         // The interrupt is only *requested* here: the provider settles the turn
         // asynchronously. Reporting a constant `interrupted: true` told callers
         // the turn had stopped even when there was no turn to stop.
@@ -974,21 +1022,28 @@ export const makeAgentGateway = Effect.gen(function* () {
     requiresActiveTurn: true,
     definition: {
       name: "synara_set_thread_title",
-      description: "Rename a Synara thread.",
+      description:
+        "Rename a Synara thread. Omit threadId to rename your own thread, for example when the user asks for a new title or the conversation's goal has changed.",
       inputSchema: {
         type: "object",
         properties: {
-          threadId: { type: "string", description: "Thread to rename." },
+          threadId: {
+            type: "string",
+            description:
+              "Thread to rename. Defaults to your own thread when omitted; required with environmentId.",
+          },
           title: { type: "string", description: "New title." },
         },
-        required: ["threadId", "title"],
+        required: ["title"],
         additionalProperties: false,
       },
       annotations: { title: "Rename a Synara thread", ...WRITE_TOOL_ANNOTATIONS },
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const threadId = readStringArg(args, "threadId", { required: true })!;
+        // Forwarded calls never reach here without threadId: the remote gateway
+        // requires it for every synara_set_thread_* mutation.
+        const threadId = readStringArg(args, "threadId") ?? context.callerThreadId;
         const title = readStringArg(args, "title", { required: true })!;
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
@@ -1290,17 +1345,16 @@ export const makeAgentGateway = Effect.gen(function* () {
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
-      const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
           type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:automation-proposal`),
+          commandId: CommandId.makeUnsafe(`agent:${definition.id}:automation-proposal`),
           threadId: callerThreadId,
           activity: buildAutomationProposalActivity({
             definition,
             proposalState: "pending",
           }),
-          createdAt,
+          createdAt: definition.createdAt,
         })
         .pipe(Effect.asVoid);
     },
@@ -1827,35 +1881,13 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
   });
 
-  const inlineVisualTools = makeAgentGatewayInlineVisualTools({
-    attachmentsDir: serverConfig.attachmentsDir,
-    appendVisualActivity: ({ threadId, turnId, digest, payload }) => {
-      const createdAt = isoNow();
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${digest}:inline-visual`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:${digest}:inline-visual`),
-            tone: "info",
-            kind: INLINE_VISUAL_ACTIVITY_KIND,
-            summary: `Visual: ${payload.title}`,
-            // Spelled out: the activity payload is JSON, which has no optional fields.
-            payload: { ...payload, format: payload.format ?? "html" },
-            turnId: TurnId.makeUnsafe(turnId),
-            createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          // An identical retry reuses the command id with a later timestamp. The
-          // first attempt already recorded this visual, so the retry succeeds.
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-        );
-    },
-  });
+  const visualInputs = makeVisualInputs(
+    serverConfig.attachmentsDir,
+    orchestrationEngine,
+    snapshotQuery,
+  );
+  const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
+  const artifactTools = makeArtifactTools(visualInputs);
 
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
@@ -1953,6 +1985,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
       // Shared policy enables inline visuals in both Stable and Beta.
+      ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
       // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
       ...makeAgentGatewayTurnPlanTools(),
@@ -1977,6 +2010,8 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...computerBrowserTools,
       // Offer Hub tools only when the authoritative shared feature policy enables them.
       ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
+      // SynMate tools are advertised only to mate chats (see mateTools.ts).
+      ...(mateService && isServerMatesEnabled() ? makeMateTools({ mates: mateService }) : []),
     ];
 
     // The computer family by name, read off the unfiltered catalog above: a

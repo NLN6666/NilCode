@@ -1,7 +1,15 @@
 import type { EnvironmentId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
-import { AccountApiError, createAccountClient, OrganizationRequiredError } from "./account";
+import {
+  accountIdentityUrl,
+  accountTransportUrl,
+  AccountApiError,
+  createAccountClient,
+  OrganizationRequiredError,
+  resolveAccountUrlAlias,
+  resolveConfiguredAccountUrl,
+} from "./account";
 
 const ENVIRONMENT_ID = "env-1" as EnvironmentId;
 
@@ -31,6 +39,36 @@ function refreshedResponse(): Response {
 }
 
 describe("createAccountClient", () => {
+  it("keeps the Settings URL and decodes older servers that return plans on background reads", async () => {
+    const status = {
+      provider: "polar",
+      environment: "sandbox",
+      available: true,
+      access: "none",
+      subscriptionStatus: null,
+      validUntil: null,
+      cancelAtPeriodEnd: false,
+      checkedAt: null,
+      canCheckout: true,
+      canManage: false,
+      plans: [{ interval: "month", amountMinor: 999, currency: "USD" }],
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(status));
+    const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
+    expect(await client.billingStatus("token")).toEqual(status);
+    expect(await client.billingStatus("token", "entitlement")).toEqual(status);
+    const init = expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({ authorization: "Bearer token" }),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(1, `${BASE_URL}/api/v1/billing/status`, init);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${BASE_URL}/api/v1/billing/status?view=entitlement`,
+      init,
+    );
+  });
+
   describe("remote hosts", () => {
     it("registers, lists, and revokes devices, requests a device-bound grant, and reads member count", async () => {
       const device = {
@@ -672,5 +710,73 @@ describe("createAccountClient", () => {
         message,
       });
     });
+  });
+});
+
+describe("account address alias", () => {
+  const IDENTITY = "https://legacy.example.workers.dev";
+  const ADDRESS = "https://api.example.com";
+  const aliased = {
+    SYNARA_ACCOUNT_URL: ADDRESS,
+    SYNARA_ACCOUNT_ISSUER: `${IDENTITY}/api/v1`,
+  } as NodeJS.ProcessEnv;
+
+  it("stores the issuer's origin when signing in through the configured address", () => {
+    expect(resolveConfiguredAccountUrl({ env: aliased })).toBe(IDENTITY);
+    expect(resolveConfiguredAccountUrl({ env: aliased, flag: `${ADDRESS}/` })).toBe(IDENTITY);
+    expect(accountIdentityUrl("https://API.example.com:443", aliased)).toBe(IDENTITY);
+  });
+
+  it("sends requests for the stored identity to the configured address", () => {
+    expect(accountTransportUrl(IDENTITY, aliased)).toBe(ADDRESS);
+    expect(accountTransportUrl(`${IDENTITY}/`, aliased)).toBe(ADDRESS);
+  });
+
+  it("leaves every other account service untouched", () => {
+    for (const other of [
+      "https://self-hosted.example.org",
+      "https://legacy.example.workers.dev.evil.test",
+      "http://legacy.example.workers.dev",
+      "https://legacy.example.workers.dev:8443",
+    ]) {
+      expect(accountTransportUrl(other, aliased)).toBe(other);
+      expect(accountIdentityUrl(other, aliased)).toBe(other);
+    }
+    expect(resolveConfiguredAccountUrl({ env: aliased, flag: "https://other.example" })).toBe(
+      "https://other.example",
+    );
+  });
+
+  it("changes nothing without a valid issuer", () => {
+    const invalidIssuers = [
+      undefined,
+      "",
+      IDENTITY,
+      `${IDENTITY}/api/v2`,
+      `${IDENTITY}/api/v1?x=1`,
+      `${IDENTITY}/api/v1#x`,
+      "https://user:pass@legacy.example.workers.dev/api/v1",
+      `${ADDRESS}/api/v1`,
+      "not a url",
+    ];
+    for (const issuer of invalidIssuers) {
+      const env = { SYNARA_ACCOUNT_URL: ADDRESS, SYNARA_ACCOUNT_ISSUER: issuer };
+      expect(resolveAccountUrlAlias(env)).toBeUndefined();
+      expect(resolveConfiguredAccountUrl({ env })).toBe(ADDRESS);
+      expect(accountTransportUrl(IDENTITY, env)).toBe(IDENTITY);
+    }
+    expect(resolveConfiguredAccountUrl({ env: {} })).toBeUndefined();
+  });
+
+  it("refuses an address that downgrades an HTTPS identity or is not an origin", () => {
+    for (const address of ["http://api.example.com", `${ADDRESS}/api/v1`, `${ADDRESS}?q=1`]) {
+      expect(resolveAccountUrlAlias({ ...aliased, SYNARA_ACCOUNT_URL: address })).toBeUndefined();
+    }
+  });
+
+  it("accepts a trailing slash on the issuer", () => {
+    expect(
+      resolveAccountUrlAlias({ ...aliased, SYNARA_ACCOUNT_ISSUER: `${IDENTITY}/api/v1/` }),
+    ).toEqual({ identityUrl: IDENTITY, transportUrl: ADDRESS });
   });
 });

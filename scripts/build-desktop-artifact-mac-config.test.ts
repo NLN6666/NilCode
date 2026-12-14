@@ -25,7 +25,6 @@ import {
   MAC_WINDOW_MATERIAL_ADDON_ASAR_EXCLUSION,
   AUDIO_CAPTURE_USAGE_DESCRIPTION,
   MICROPHONE_USAGE_DESCRIPTION,
-  SYNARA_BETA_WINDOWS_INSTALLER_GUID,
   validateDesktopNativeBuildHost,
   WINDOWS_INSTALLER_GUID,
   WINDOWS_INSTALLER_INCLUDE,
@@ -48,16 +47,11 @@ describe("createDesktopPlatformBuildConfig", () => {
       target: "nsis",
       flavor: "remote",
     });
-    const beta = createDesktopPlatformBuildConfig({
-      platform: "win",
-      target: "nsis",
-      flavor: "beta",
-    });
     assert.match(String(remote.nsis?.guid), /^[0-9a-f-]{36}$/);
     assert.notEqual(remote.nsis?.guid, WINDOWS_INSTALLER_GUID);
-    assert.notEqual(remote.nsis?.guid, beta.nsis?.guid);
     assert.equal(remote.nsis?.include, WINDOWS_INSTALLER_INCLUDE);
-    assert.equal(beta.nsis?.include, WINDOWS_INSTALLER_INCLUDE);
+    // Reserved by the retired Synara Beta's installed uninstaller.
+    assert.notEqual(remote.nsis?.guid, "a8e63b48-d4f3-4db5-9e12-368107afe65d");
     const linux = createDesktopPlatformBuildConfig({
       platform: "linux",
       target: "AppImage",
@@ -86,7 +80,6 @@ describe("createDesktopPlatformBuildConfig", () => {
       production: "synara",
       canary: "synara-canary",
       cua: "synara-cua",
-      beta: "synara-beta",
       remote: "synara-remote",
     } as const;
     assert.deepStrictEqual(
@@ -415,20 +408,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     // Interactive installs must still ask before closing a running app, and unattended runs must
     // default to OK so silent installs and auto-updates are never blocked by the prompt.
     assert.match(script, /MessageBox MB_OKCANCEL[^\n]*\$\(appRunning\)[^\n]*\/SD IDOK/u);
-  });
-
-  it("keeps beta's installer registration separate while applying the same shutdown guard", () => {
-    const beta = createDesktopPlatformBuildConfig({
-      platform: "win",
-      target: "nsis",
-      flavor: "beta",
-    });
-
-    assert.deepStrictEqual(beta.nsis, {
-      guid: SYNARA_BETA_WINDOWS_INSTALLER_GUID,
-      include: WINDOWS_INSTALLER_INCLUDE,
-    });
-    assert.notEqual(SYNARA_BETA_WINDOWS_INSTALLER_GUID, WINDOWS_INSTALLER_GUID);
   });
 
   it("keeps node-pty unpacked from ASAR in generated build config", () => {

@@ -129,6 +129,8 @@ interface ChatComposerCommandsInput {
   ) => Promise<boolean>;
   settings: AppSettings;
   hasLiveTurn: boolean;
+  /** A turn this composer sent has not started yet; see resolveFollowUpDispatchMode. */
+  isAwaitingTurnStart: boolean;
   isLocalFolderBrowserOpen: ReturnType<typeof useComposerDiscovery>["isLocalFolderBrowserOpen"];
   localDirectoryMenuRef: RefObject<ComposerLocalDirectoryMenuHandle | null>;
   composerMenuItemsRef: RefObject<ComposerCommandItem[]>;
@@ -185,6 +187,7 @@ export function useChatComposerCommands({
   onSend,
   settings,
   hasLiveTurn,
+  isAwaitingTurnStart,
   isLocalFolderBrowserOpen,
   localDirectoryMenuRef,
   composerMenuItemsRef,
@@ -556,6 +559,7 @@ export function useChatComposerCommands({
         resolveFollowUpDispatchMode({
           behavior: settings.followUpBehavior,
           hasLiveTurn,
+          turnStarting: isAwaitingTurnStart,
           useOppositeBehavior: event.metaKey || event.ctrlKey,
         }),
       );
@@ -668,6 +672,7 @@ export function useChatComposerCommands({
         resolveFollowUpDispatchMode({
           behavior: settings.followUpBehavior,
           hasLiveTurn,
+          turnStarting: isAwaitingTurnStart,
           useOppositeBehavior: event.metaKey || event.ctrlKey,
         }),
       );

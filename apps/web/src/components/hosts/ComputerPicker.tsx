@@ -74,6 +74,27 @@ export function useWorkspaceComputers() {
     if (frame) frame.controller.navigate(path);
     else appHistory.push(path);
   };
+  /** Opens `path` on that computer: its own page here, a connected one's in its workspace.
+   * False (with a toast) when it is not connected. */
+  const openOn = (environmentId: string, path: string): boolean => {
+    if (environmentId === localId) {
+      navigate(path);
+      return true;
+    }
+    const session = (frame?.controller.sessions ?? readWorkspaceSessions)().find(
+      (item) => item.host.executionScope.environmentId === environmentId,
+    );
+    if (!session?.navigation || session.error || session.summary?.state !== "open") {
+      toastManager.add({
+        type: "error",
+        title: t("computer:picker_computerUnavailable"),
+        description: t("computer:picker_reconnectInConnections"),
+      });
+      return false;
+    }
+    navigate(workspaceRoute(environmentId, path));
+    return true;
+  };
   return {
     computers,
     sessions,
@@ -81,6 +102,7 @@ export function useWorkspaceComputers() {
     currentId: context?.execution.environmentId ?? localId,
     navigate,
     reconnect,
+    openOn,
   };
 }
 
@@ -249,30 +271,12 @@ export function ComputerPicker({
 export function WorkspaceSurfaceComputerPicker({
   path,
 }: {
-  path: "/canvas" | "/tasks" | "/kanban" | "/inbox" | "/pull-requests";
+  path: "/canvas" | "/tasks" | "/kanban" | "/inbox" | "/pull-requests" | "/mates";
 }) {
-  const { computers, localId, currentId, navigate, reconnect } = useWorkspaceComputers();
-  const { t } = useTranslation();
-  const frame = readWorkspaceFrame();
+  const { computers, currentId, navigate, reconnect, openOn } = useWorkspaceComputers();
   if (readExecutionContext()?.controller.capabilities.remoteConnections !== true) return null;
   const select = (environmentId: string) => {
-    if (environmentId === currentId) return;
-    if (environmentId === localId) {
-      navigate(path);
-      return;
-    }
-    const session = (frame?.controller.sessions ?? readWorkspaceSessions)().find(
-      (item) => item.host.executionScope.environmentId === environmentId,
-    );
-    if (!session?.navigation || session.error || session.summary?.state !== "open") {
-      toastManager.add({
-        type: "error",
-        title: t("computer:picker_computerUnavailable"),
-        description: t("computer:picker_reconnectInConnections"),
-      });
-      return;
-    }
-    navigate(workspaceRoute(environmentId, path));
+    if (environmentId !== currentId) openOn(environmentId, path);
   };
   return (
     <div className="min-w-0 [-webkit-app-region:no-drag]">

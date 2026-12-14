@@ -529,11 +529,15 @@ function commandRowDisplay(
   ) {
     return null;
   }
-  const running = toolWorkEntryStatus(workEntry) === "running";
+  const status = toolWorkEntryStatus(workEntry);
+  const running = status === "running";
+  // A cancelled command never says "Ran": a declined one never ran, a stopped one did not finish.
+  const cancelledHeading =
+    status === "cancelled" ? (workEntry.toolDeclined ? "chat:declined" : "chat:stopped") : null;
   const readTargets = deriveCommandReadTargets(command);
   if (readTargets) {
     return {
-      heading: running ? "chat:reading" : "chat:detail_read",
+      heading: cancelledHeading ?? (running ? "chat:reading" : "chat:detail_read"),
       object: readTargets.join(", "),
       literal: false,
     };
@@ -541,7 +545,7 @@ function commandRowDisplay(
   const literal = deriveLiteralCommand(command);
   return literal
     ? {
-        heading: running ? "chat:runStatus_running" : "chat:ran",
+        heading: cancelledHeading ?? (running ? "chat:runStatus_running" : "chat:ran"),
         object: literal,
         literal: true,
       }
@@ -803,13 +807,15 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   // A failed call says so explicitly, with its exit code, instead of the
   // generic lifecycle meta. The output itself stays behind the disclosure.
   const failureMetaText = workEntryFailureMetaText(workEntry);
-  const liveActivityMetaText = failureMetaText
-    ? null
-    : workEntry.liveActivity
-      ? formatLiveActivityMeta(workEntry.liveActivity, liveActivityNowMs, {
-          subagent: isSubagentTaskRow,
-        })
-      : null;
+  // A declined call's verb already says how it ended ("Declined"), so no lifecycle meta follows.
+  const liveActivityMetaText =
+    failureMetaText || workEntry.toolDeclined
+      ? null
+      : workEntry.liveActivity
+        ? formatLiveActivityMeta(workEntry.liveActivity, liveActivityNowMs, {
+            subagent: isSubagentTaskRow,
+          })
+        : null;
   // A computer-control denial renders as an actionable card (enable + retry)
   // instead of a buried tool-error line. Kept after the hooks above so the
   // early return never changes hook order.
@@ -963,6 +969,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
       providerHandoff ||
       monitorNotification ||
       workEntry.toolDetails ||
+      (workEntry.nestedToolCalls?.length ?? 0) > 0 ||
       (workEntry.liveActivity && !canOpenReadFile),
     );
   const openReadFile = readFilePath
@@ -1013,6 +1020,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
                   key={`${workEntry.id}:${changedFilePath}`}
                   details={workEntry.toolDetails}
                   activity={workEntry.liveActivity}
+                  nestedToolCalls={workEntry.nestedToolCalls}
                   compact={compact}
                   tooltip={<span className="whitespace-pre-wrap">{changedFilePath}</span>}
                   summaryClassName={editedRowClassName}
@@ -1123,6 +1131,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
               <ToolDetailsDisclosure
                 details={workEntry.toolDetails}
                 activity={workEntry.liveActivity}
+                nestedToolCalls={workEntry.nestedToolCalls}
                 detailContent={
                   monitorNotification ? (
                     <div className="space-y-1 text-ui-sm">
@@ -1443,6 +1452,7 @@ function ToolDetailsDisclosure(props: {
   dataFileChangeRow?: boolean | undefined;
   details?: TimelineWorkEntry["toolDetails"] | undefined;
   activity?: TimelineWorkEntry["liveActivity"] | undefined;
+  nestedToolCalls?: TimelineWorkEntry["nestedToolCalls"] | undefined;
   detailContent?: ReactNode;
   summaryClassName?: string | undefined;
   timestampFormat: TimestampFormat;
@@ -1539,6 +1549,7 @@ function ToolDetailsDisclosure(props: {
               <ToolCallDetailsContent
                 details={props.details}
                 activity={props.activity}
+                nestedToolCalls={props.nestedToolCalls}
                 timestampFormat={props.timestampFormat}
               />
             )}

@@ -18,7 +18,7 @@ import {
 } from "@synara/contracts";
 import { resolveThreadBranchRegressionGuard } from "@synara/shared/git";
 import { mergeAsyncUserInput } from "@synara/shared/asyncUserInput";
-import { normalizeModelSlug } from "@synara/shared/model";
+import { normalizeStoredModelSlug } from "@synara/shared/model";
 import { createStalePendingInteractionMatcher } from "@synara/shared/pendingInteractions";
 import {
   deriveThreadSummaryMetadata,
@@ -112,6 +112,7 @@ function latestTurnsEqual(left: Thread["latestTurn"], right: Thread["latestTurn"
     left.startedAt === right.startedAt &&
     left.completedAt === right.completedAt &&
     left.assistantMessageId === right.assistantMessageId &&
+    (left.pendingMessageId ?? null) === (right.pendingMessageId ?? null) &&
     sourceProposedPlansEqual(left.sourceProposedPlan, right.sourceProposedPlan)
   );
 }
@@ -391,7 +392,7 @@ export function normalizeModelSelection<T extends { provider: ProviderKind; mode
   value: T,
   previous: T | null | undefined,
 ): T {
-  const normalizedModel = normalizeModelSlug(value.model, value.provider) ?? value.model;
+  const normalizedModel = normalizeStoredModelSlug(value.model, value.provider) ?? value.model;
   const next = normalizedModel === value.model ? value : { ...value, model: normalizedModel };
   return previous && deepEqualJson(previous, next) ? previous : next;
 }
@@ -1832,6 +1833,7 @@ function normalizeLatestTurn(
     previous.startedAt === incoming.startedAt &&
     previous.completedAt === incoming.completedAt &&
     previous.assistantMessageId === incoming.assistantMessageId &&
+    (previous.pendingMessageId ?? null) === (incoming.pendingMessageId ?? null) &&
     previous.sourceProposedPlan === nextSourceProposedPlan
   ) {
     return previous;
@@ -1843,6 +1845,9 @@ function normalizeLatestTurn(
     requestedAt: incoming.requestedAt,
     startedAt: incoming.startedAt,
     completedAt: incoming.completedAt,
+    // The only link from a prompt to a turn that failed before any output;
+    // edit-and-resend reads it through failedTailTurnHintFor.
+    ...(incoming.pendingMessageId != null ? { pendingMessageId: incoming.pendingMessageId } : {}),
     assistantMessageId: incoming.assistantMessageId,
     ...(nextSourceProposedPlan ? { sourceProposedPlan: nextSourceProposedPlan } : {}),
   };

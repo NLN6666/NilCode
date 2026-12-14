@@ -27,6 +27,7 @@ import { AcpRequestError, AcpTransportError } from "../acp/AcpErrors.ts";
 import { ProviderAdapterProcessError } from "../Errors.ts";
 import { ServerConfig } from "../../config.ts";
 import * as AcpErrors from "../acp/AcpErrors.ts";
+import { scopeAcpRuntimeItemIdForTurn } from "../acp/AcpAdapterSessionSupport.ts";
 import type { AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
 import { makeFakeAcpSessionRuntime } from "../acp/testing/fakeAcpSessionRuntime.ts";
@@ -51,7 +52,6 @@ import {
   resolveDevinStartModel,
   resolveDevinToolCallUpdatedTurnId,
   resolveRequestedModeId,
-  scopeDevinRuntimeItemIdForTurn,
 } from "./DevinAdapter.ts";
 
 const asTurnId = (value: string): TurnId => TurnId.makeUnsafe(value);
@@ -524,7 +524,7 @@ describe("Devin wedge auto-recovery", () => {
           expect.objectContaining({
             type: "item.completed",
             turnId: turn.turnId,
-            itemId: scopeDevinRuntimeItemIdForTurn(turn.turnId, "recovery-agent-call"),
+            itemId: scopeAcpRuntimeItemIdForTurn("devin", turn.turnId, "recovery-agent-call"),
           }),
         );
       }).pipe(Effect.scoped, Effect.provide(makeWedgeTestLayer(factory))),
@@ -1592,7 +1592,8 @@ describe("Devin adapter lifecycle", () => {
           expect.objectContaining({
             type: "item.completed",
             turnId: "original-replayed-turn",
-            itemId: scopeDevinRuntimeItemIdForTurn(
+            itemId: scopeAcpRuntimeItemIdForTurn(
+              "devin",
               TurnId.makeUnsafe("original-replayed-turn"),
               "replayed-done-agent-call",
             ),
@@ -3159,6 +3160,39 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
         expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(6);
+
+        // Devin's sparse MCP permission requests can carry only the stable
+        // permissionRule metadata. It is still an exact tool identity, so the
+        // card is labeled and a session grant sticks to that same tool.
+        const sparseMcp = yield* handles
+          .requestPermission(
+            makePermissionParams("call-9", {
+              _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+            }),
+          )
+          .pipe(Effect.forkChild);
+        yield* flushTimers();
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
+        const sparseOpened = runtimeEvents.findLast((event) => event.type === "request.opened");
+        expect(sparseOpened?.payload?.detail).toBe("mcp__synara__synara_wait_for_threads");
+        yield* adapter.respondToRequest(
+          threadId,
+          sparseOpened!.requestId as never,
+          "acceptForSession",
+        );
+        expect(yield* Fiber.join(sparseMcp)).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+
+        const sameSparseMcp = yield* handles.requestPermission(
+          makePermissionParams("call-10", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+          }),
+        );
+        expect(sameSparseMcp).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -3294,6 +3328,19 @@ describe("Devin permission requests", () => {
           makePermissionParams("call-gw", { kind: null }),
         );
         expect(gateway).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        });
+        expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
+
+        // Devin's real reverse request can be sparse apart from its stable
+        // permissionRule metadata; that exact catalog rule is enough for the
+        // coordinator's gateway auto-approval.
+        const sparseGateway = yield* handles.requestPermission(
+          makePermissionParams("call-gw-sparse", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
+          }),
+        );
+        expect(sparseGateway).toEqual({
           outcome: { outcome: "selected", optionId: "allow-once" },
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
@@ -3754,7 +3801,7 @@ it("routes late child tools, text and completion to the launch turn after a new 
       expect(events).toContainEqual(
         expect.objectContaining({
           type: "item.completed",
-          itemId: scopeDevinRuntimeItemIdForTurn(first.turnId, "early-child-message"),
+          itemId: scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "early-child-message"),
         }),
       );
       yield* advanceTimers(100);
@@ -3786,7 +3833,7 @@ it("routes late child tools, text and completion to the launch turn after a new 
           type: "item.completed",
           turnId: first.turnId,
           providerRefs: refs,
-          itemId: scopeDevinRuntimeItemIdForTurn(first.turnId, "child-message"),
+          itemId: scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "child-message"),
         }),
       );
       yield* adapter.stopSession(threadId);
@@ -4421,7 +4468,7 @@ it.each(["stop", "exit"] as const)(
         const completion = events.findIndex(
           (event) =>
             event.type === "item.completed" &&
-            event.itemId === scopeDevinRuntimeItemIdForTurn(turn.turnId, "child-message"),
+            event.itemId === scopeAcpRuntimeItemIdForTurn("devin", turn.turnId, "child-message"),
         );
         const terminal = events.findIndex((event) => event.type === "session.exited");
         expect(completion).toBeGreaterThanOrEqual(0);

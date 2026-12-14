@@ -319,6 +319,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:afterAReplyFinishesShowAPredictedNextMessage",
   },
   {
+    target: "setting-inbox-chat-recaps",
+    section: "behavior",
+    title: "settings:inboxChatRecaps",
+    description: "settings:inboxChatRecapsDescription",
+  },
+  {
     target: "setting-diff-layout",
     section: "behavior",
     title: "settings:diffLayout",
@@ -461,6 +467,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "about",
     title: "common:advanced_releaseHistory",
     description: "settings:advanced_releaseHistoryDescription",
+  },
+  {
+    target: "setting-ask-before-quitting",
+    section: "advanced",
+    title: "settings:quit_askBeforeQuitting",
+    description: "settings:quit_askBeforeQuittingDescription",
   },
   {
     target: "setting-this-browser",

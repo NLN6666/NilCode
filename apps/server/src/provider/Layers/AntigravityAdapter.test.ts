@@ -23,8 +23,9 @@ import {
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import * as acpSupport from "../acp/AcpAdapterSessionSupport";
 
 import { ServerConfig } from "../../config";
 import {
@@ -45,6 +46,7 @@ import {
   parseAntigravityModelLines,
   resolveAntigravityCliModelLabel,
 } from "../antigravityCli";
+import { providerIsolatedHomePath } from "../providerProcessEnv";
 import { AntigravityAdapter } from "../Services/AntigravityAdapter";
 import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter";
 import {
@@ -269,7 +271,7 @@ const runWithAdapter = <A>(
   dependencies: AntigravityAdapterDependencies,
   body: (
     adapter: AntigravityAdapter["Service"],
-  ) => Effect.Effect<A, unknown, FileSystem.FileSystem | Scope.Scope>,
+  ) => Effect.Effect<A, unknown, FileSystem.FileSystem | Scope.Scope | ServerConfig>,
   credentials?: AgentGatewayCredentialsShape,
 ) => {
   const adapterLayer = makeAntigravityAdapterLive({ backgroundQuietMs: 50, ...dependencies });
@@ -348,6 +350,32 @@ const modeConfig = (currentValue: string): Acp.SessionConfigOption => ({
 const { createHarness, readHarnessThread } = useProviderCommandReactorHarness();
 
 describe("Antigravity ACP adapter", () => {
+  it("reads the timeout on each turn and allows manual cancellation with the timer off", async () => {
+    const fake = makeControllableRuntime();
+    let choice: "off" | "30" = "off";
+    const watchdog = vi.spyOn(acpSupport, "forkAcpAdapterTurnIdleWatchdog");
+    try {
+      await runWithAdapter(
+        { makeRuntime: fake.makeRuntime, readTurnIdleTimeout: () => choice },
+        (adapter) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe("thread-agy-idle-setting");
+            yield* adapter.startSession(startInput(threadId));
+            const first = yield* adapter.sendTurn({ threadId, input: "One", attachments: [] });
+            expect(watchdog).not.toHaveBeenCalled();
+            yield* adapter.interruptTurn(threadId, first.turnId);
+            choice = "30";
+            const next = yield* adapter.sendTurn({ threadId, input: "Two", attachments: [] });
+            expect(watchdog).toHaveBeenCalledWith(
+              expect.objectContaining({ idleTimeoutMs: 1_800_000 }),
+            );
+            yield* adapter.interruptTurn(threadId, next.turnId);
+          }),
+      );
+    } finally {
+      watchdog.mockRestore();
+    }
+  });
   it.each([true, false])(
     "discovers and reapplies grouped ACP model IDs on resume without CLI substitution (configOnly=%s)",
     async (omitLegacyModels) => {
@@ -1181,7 +1209,7 @@ describe("Antigravity ACP adapter", () => {
           expect(fake.prompts).toHaveLength(0);
           const second = yield* adapter.sendTurn({ threadId, input: "Retry", attachments: [] });
           yield* Effect.promise(() => waitFor(() => fake.prompts.length === 1));
-          expect(JSON.stringify(fake.prompts[0])).toContain("Synara is your host and harness");
+          expect(JSON.stringify(fake.prompts[0])).toContain("Synara is the host and harness for this session");
           fake.finishPrompt("end_turn");
           yield* Effect.promise(() =>
             waitFor(() =>
@@ -1192,7 +1220,7 @@ describe("Antigravity ACP adapter", () => {
           );
           yield* adapter.sendTurn({ threadId, input: "Continue", attachments: [] });
           yield* Effect.promise(() => waitFor(() => fake.prompts.length === 2));
-          expect(JSON.stringify(fake.prompts[1])).not.toContain("Synara is your host and harness");
+          expect(JSON.stringify(fake.prompts[1])).not.toContain("Synara is the host and harness for this session");
           fake.finishPrompt("end_turn");
         }),
       makeCredentials(),
@@ -1228,6 +1256,74 @@ describe("Antigravity ACP adapter", () => {
         expect(Exit.isFailure(replacement)).toBe(true);
         expect(fake.runtimeInputs).toHaveLength(1);
         expect(events.filter((event) => event.type === "session.exited")).toEqual([]);
+      }),
+    );
+  });
+
+  it.each(["derived", "configured"])("rejects a bad %s replacement home", async (homeKind) => {
+    const fake = makeControllableRuntime();
+    let helperCalls = 0;
+    const runHelper = async () => {
+      helperCalls += 1;
+      return { stdout: "", stderr: "", code: 0 };
+    };
+
+    await runWithAdapter({ makeRuntime: fake.makeRuntime, runHelper }, (adapter) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig;
+        const threadId = ThreadId.makeUnsafe("thread-agy-obstructed-home");
+        const instanceId = "agy_work";
+        const activeHome = join(config.stateDir, "active-account");
+        const home = providerIsolatedHomePath({
+          driver: "antigravity",
+          instanceId,
+          isolationRootDir: config.stateDir,
+        });
+        const environment = homeKind === "configured" ? { HOME: home } : undefined;
+        const replacement = {
+          providerInstanceId: instanceId,
+          ...(environment ? { providerOptions: { antigravity: { environment } } } : {}),
+        };
+        yield* fs.makeDirectory(activeHome, { recursive: true });
+        yield* fs.makeDirectory(dirname(home), { recursive: true });
+        yield* fs.writeFileString(home, "This file prevents creation of the account directory.");
+
+        yield* adapter.startSession(
+          startInput(threadId, {
+            providerOptions: { antigravity: { environment: { HOME: activeHome } } },
+          }),
+        );
+        const failure = yield* adapter
+          .startSession(startInput(threadId, replacement))
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterRequestError",
+          method: "session/start",
+          detail: expect.stringContaining("Failed to prepare the private provider account home."),
+        });
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        expect(fake.runtimeInputs).toHaveLength(1);
+
+        const discoveryFailure = yield* adapter.listModels!({
+          provider: "antigravity",
+          instanceId,
+          ...(environment ? { environment } : {}),
+        }).pipe(Effect.flip);
+        expect(discoveryFailure).toMatchObject({
+          _tag: "ProviderAdapterRequestError",
+          method: "model/list",
+        });
+        expect(fake.runtimeInputs).toHaveLength(1);
+        expect(helperCalls).toBe(0);
+
+        yield* fs.remove(home);
+        yield* adapter.startSession(startInput(threadId, replacement));
+        expect(fake.runtimeInputs).toHaveLength(2);
+        expect(fake.runtimeInputs[1]?.antigravitySettings?.baseEnvironment).toMatchObject({
+          HOME: home,
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true",
+        });
       }),
     );
   });

@@ -1,10 +1,41 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  SYNARA_DESKTOP_BUNDLE_ID_ENV,
+  SYNARA_PRODUCTION_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
+} from "@synara/shared/desktopIdentity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { classifySshFailure } from "./sshBootstrap";
-import { listSshAliases } from "./sshTransport";
+import { listSshAliases, newSshRoute } from "./sshTransport";
+
+describe("SSH controller availability", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each([
+    [SYNARA_PRODUCTION_BUNDLE_ID, "127.0.0.1", undefined, true],
+    [SYNARA_PRODUCTION_BUNDLE_ID, "::1", undefined, true],
+    [SYNARA_PRODUCTION_BUNDLE_ID, "0.0.0.0", undefined, false],
+    [SYNARA_PRODUCTION_BUNDLE_ID, "127.0.0.1", "https://synara.example", false],
+    [SYNARA_REMOTE_BUNDLE_ID, "127.0.0.1", undefined, false],
+    [undefined, "127.0.0.1", undefined, false],
+  ] as const)(
+    "checks host %s at %s with public URL %s",
+    async (bundleId, host, publicUrl, enabled) => {
+      vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
+      vi.resetModules();
+      const { sshControllerEnabled } = await import("./sshTransport");
+      expect(
+        sshControllerEnabled({ host, publicUrl: publicUrl ? new URL(publicUrl) : undefined }),
+      ).toBe(enabled);
+    },
+  );
+});
 
 describe("listSshAliases", () => {
   let home: string;
@@ -43,6 +74,16 @@ describe("listSshAliases", () => {
   it("returns nothing when there is no SSH config", async () => {
     await rm(join(home, ".ssh"), { recursive: true });
     expect(await listSshAliases()).toEqual([]);
+  });
+});
+
+describe("SSH routes", () => {
+  it("preserves a direct user@IP destination for later reconnects", () => {
+    expect(newSshRoute("deploy@192.0.2.10", "0000", "1.0.0")).toEqual({
+      alias: "deploy@192.0.2.10",
+      port: 49152,
+      version: "1.0.0",
+    });
   });
 });
 

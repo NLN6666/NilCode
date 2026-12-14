@@ -203,6 +203,44 @@ import type {
   ProjectThreadIndexEntry,
 } from "./projectAgent";
 import type {
+  Mate,
+  MateDelegation,
+  MateMergeProof,
+  MateSettings,
+  MateStreamEvent,
+  MatesCancelDelegationInput,
+  MatesCardActionInput,
+  MatesCardActionResult,
+  MatesCreateInput,
+  MatesEnsureMainInput,
+  MatesMergeInput,
+  MatesMergeProofInput,
+  MatesMergeResult,
+  MatesRemoveInput,
+  MatesSnapshot,
+  MatesStopAllInput,
+  MatesStopAllResult,
+  MatesReactInput,
+  MatesMarkReadInput,
+  MatesAddRuleInput,
+  MatesRemoveRuleInput,
+  MateMessageReactions,
+  MatesSuggestInput,
+  MatesSuggestResult,
+  MatesApplyLocalInput,
+  MatesApplyLocalResult,
+  MatesUpdateBranchInput,
+  MatesUpdateInput,
+  MatesUpdateSettingsInput,
+} from "./mates";
+import type {
+  ChatRecapStreamEvent,
+  ChatRecapsListInput,
+  ChatRecapsListResult,
+  ChatRecapsMarkReadInput,
+  ChatRecapsMarkReadResult,
+} from "./chatRecaps";
+import type {
   GitCheckoutInput,
   GitActionProgressEvent,
   GitWorktreeSetupProgressEvent,
@@ -391,6 +429,7 @@ import type {
   ThreadComputerState,
 } from "./computer";
 import type { ComputerGetAuditHistoryInput, ComputerGetAuditHistoryResult } from "./computerAudit";
+import type { ArtifactRequest, ArtifactResult } from "./artifact";
 import type { StudioListThreadOutputsInput, StudioListThreadOutputsResult } from "./studio";
 import type {
   OrchestrationGetInlineVisualInput,
@@ -613,7 +652,7 @@ export interface DesktopUpdateState {
   canRetry: boolean;
   installFailureCount: number;
   // Packaged app identity used by update controls and flavor-specific branding.
-  flavor: "production" | "beta" | "canary" | "cua" | "remote";
+  flavor: "production" | "canary" | "cua" | "remote";
   // Public URL where the user can manually download the release when the
   // in-app updater cannot apply it (silent installer failure, unsigned build,
   // read-only install location, unsupported platform). Null when no GitHub
@@ -625,55 +664,6 @@ export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
   state: DesktopUpdateState;
-}
-
-/** In-flight or failed beta download/install reported by the stable side. */
-export interface DesktopBetaInstallProgress {
-  readonly phase: "downloading" | "verifying" | "installing" | "opening" | "error";
-  /** 0-100 while the download reports a content length; null when indeterminate. */
-  readonly percent: number | null;
-  readonly message?: string;
-}
-
-/** Result of a stable-side probe for a parallel Synara Beta install. */
-export interface DesktopBetaChannelState {
-  /** False on web builds and unsupported probing environments. */
-  readonly supported: boolean;
-  /** Flavor of the running desktop app; the card only acts on "production". */
-  readonly flavor: "production" | "beta" | "canary" | "cua" | "remote";
-  readonly installed: boolean;
-  readonly version: string | null;
-  /** True when this platform can install beta in place (macOS today). */
-  readonly canInstall: boolean;
-  /** Beta's server pid is alive (its launch marker/runtime file says so). */
-  readonly running: boolean;
-  /** Timestamp of the last completed data import reported by the beta app. */
-  readonly lastImportAt: string | null;
-  readonly lastImportError: string | null;
-  /** Public download page handed to the user when beta is not installed. */
-  readonly downloadUrl: string;
-  /** Live download/install progress; an `error` phase stays until the next attempt. */
-  readonly install: DesktopBetaInstallProgress | null;
-  /** Beta only: a stable Synara app was found to switch back to. */
-  readonly stableInstalled: boolean;
-  /** Beta only: leaving can also move the beta app to the Trash (macOS). */
-  readonly canMoveBetaToTrash: boolean;
-  /** Stable download page offered from beta when stable is not installed. */
-  readonly stableDownloadUrl: string;
-}
-
-export type DesktopBetaActionError =
-  | "not-supported"
-  | "not-installed"
-  | "beta-running"
-  | "install-failed"
-  | "launch-failed"
-  | "internal";
-
-export interface DesktopBetaActionResult {
-  readonly ok: boolean;
-  readonly error?: DesktopBetaActionError;
-  readonly message?: string;
 }
 
 export interface BrowserTabState {
@@ -961,6 +951,12 @@ export interface DesktopNotificationInput {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: ThreadId;
+  /**
+   * The sender's picture as a `data:image/png;base64,` URL (a mate's mascot). It replaces the
+   * app's notification icon on Windows and Linux; macOS shows it as the notification's image
+   * attachment, next to the app icon.
+   */
+  icon?: string;
 }
 
 export interface DesktopWindowState {
@@ -968,29 +964,20 @@ export interface DesktopWindowState {
   isFullscreen: boolean;
 }
 
-/** Main → renderer: ask whether quit should proceed while chats are running. */
-export type DesktopQuitConfirmationPresentation = "native" | "in-app";
-
-export interface DesktopQuitConfirmationRequest {
+/** A reference to one open quit question. */
+export interface DesktopQuitConfirmationReference {
   readonly requestId: string;
-  readonly presentation: DesktopQuitConfirmationPresentation;
-}
-
-export interface DesktopQuitConfirmationChat {
-  readonly id: string;
-  readonly title: string;
 }
 
 /**
- * Renderer → main: first ack that the UI received the request, then the user's
- * Stay / Quit decision. `ready` with `runningCount === 0` is treated as allow.
+ * Renderer → main: first ack that the page is showing the question, then the
+ * user's Stay / Quit decision. The question itself is Synara's own dialog; there
+ * is no native presentation to choose between.
  */
 export type DesktopQuitConfirmationResponse =
   | {
       readonly requestId: string;
       readonly phase: "ready";
-      readonly runningCount: number;
-      readonly chats: ReadonlyArray<DesktopQuitConfirmationChat>;
     }
   | {
       readonly requestId: string;
@@ -1034,6 +1021,10 @@ export interface DesktopKeepAwakeState {
   onBattery: boolean;
 }
 
+/**
+ * "beta" is retired: no build offers it, and readers fall back to the default
+ * icon. It stays decodable so saved settings that still hold it keep loading.
+ */
 export const DesktopAppIcon = Schema.Literals(["default", "icon", "dark", "beta"]);
 export type DesktopAppIcon = typeof DesktopAppIcon.Type;
 
@@ -1130,7 +1121,7 @@ export interface DesktopAgentCursorStyle {
 export const DESKTOP_RENDERER_ERROR_MESSAGE_MAX_LENGTH = 1024;
 export const DESKTOP_RENDERER_ERROR_STACK_MAX_LENGTH = 8 * 1024;
 
-/** Fixed, bounded exception fields accepted by Beta's diagnostics IPC. */
+/** Fixed, bounded exception fields accepted by Remote's diagnostics IPC. */
 export interface DesktopRendererError {
   readonly message: string;
   readonly stack?: string | undefined;
@@ -1199,6 +1190,7 @@ export const DesktopDiagnosticIssue = Schema.Struct({
     "startup.migration-runtime-identity-mismatch",
     "startup.migration-schema-too-new",
     "startup.migration-startup-block-invalid",
+    "startup.migration-backup-space",
   ]),
   reason: Schema.optional(
     Schema.Literals([
@@ -1214,7 +1206,6 @@ export const DesktopDiagnosticIssue = Schema.Struct({
   durationMs: Schema.optional(Schema.Finite),
 });
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
-export const DESKTOP_DIAGNOSTIC_ISSUE_PREFIX = "SYNARA_DIAGNOSTIC_ISSUE ";
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBridge {
@@ -1223,7 +1214,10 @@ export interface DesktopBridge {
   setLanguagePreference?: (preference: DesktopLanguagePreference) => Promise<void>;
   /** Current OS preference order; synchronous so bootstrap copy and native menus agree. */
   getSystemLanguages?: () => readonly string[];
-  /** Present only when the desktop main process enables baked-in Beta diagnostics. */
+  /**
+   * Present only when the desktop main process enables Remote's baked-in
+   * diagnostics. The historical name is kept for the existing IPC surface.
+   */
   betaDiagnostics?: {
     rendererReady: () => void;
     reportError: (error: DesktopRendererError) => void;
@@ -1329,7 +1323,7 @@ export interface DesktopBridge {
   };
   /**
    * Loudness of the Mac's audio output and/or the microphone, in 0..1, for the
-   * message trail. Desktop on macOS only, in Stable and Beta; the main process
+   * message trail. Desktop on macOS only; the main process
    * refuses it elsewhere. Levels stream only while this window has a source set
    * (`null` stops), and silence arrives once as 0. `microphoneId` picks the
    * input device by `DesktopAudioInputDevice.id`; omitted or `null` follows
@@ -1349,10 +1343,33 @@ export interface DesktopBridge {
    * builds that predate it; until a window reports, the menu keeps its defaults.
    */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
+  /**
+   * Items waiting on the user outside notifications (SynMate's mates that need the user, Beta
+   * only), added to the Dock badge's count of unread background notifications. Absent on
+   * builds that predate it.
+   */
+  setAttentionBadgeCount?: (count: number) => void;
+  /** Main → renderer: ask whether quit should proceed while chats are running. */
   onQuitConfirmationRequest: (
-    listener: (request: DesktopQuitConfirmationRequest) => void,
+    listener: (request: DesktopQuitConfirmationReference) => void,
   ) => () => void;
   replyQuitConfirmation: (response: DesktopQuitConfirmationResponse) => void;
+  /**
+   * Accepts the quit before the page stops any chat; false means the question
+   * expired or was withdrawn.
+   */
+  beginQuitConfirmation: (reference: DesktopQuitConfirmationReference) => Promise<boolean>;
+  /** Calls `listener` when a repeated quit asks the page to answer its open question. */
+  onQuitConfirmationRepeat: (
+    listener: (reference: DesktopQuitConfirmationReference) => void,
+  ) => () => void;
+  /**
+   * Calls `listener` when the app withdrew a quit question it stopped waiting on,
+   * so the page takes it down.
+   */
+  onQuitConfirmationWithdrawn: (
+    listener: (reference: DesktopQuitConfirmationReference) => void,
+  ) => () => void;
   /** Current `webContents` page zoom (1 = 100%). Used to keep macOS traffic-light gutter aligned. */
   getZoomFactor: () => number;
   onZoomFactorChange: (listener: (zoomFactor: number) => void) => () => void;
@@ -1361,23 +1378,6 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   installUpdate: () => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
-  /** Stable→Beta opt-in surface. Absent on builds that do not ship it. */
-  beta?: {
-    getState: () => Promise<DesktopBetaChannelState>;
-    /** Downloads and installs Synara Beta when missing (macOS), then opens it. */
-    install: () => Promise<DesktopBetaActionResult>;
-    /**
-     * Installs Synara Beta when missing (macOS), writes the import marker, and
-     * launches it to consume the import.
-     */
-    importAndLaunch: () => Promise<DesktopBetaActionResult>;
-    launch: () => Promise<DesktopBetaActionResult>;
-    /**
-     * Beta only: opens stable Synara, optionally moves the beta app to the
-     * Trash (macOS), then quits beta. Beta data stays in the beta home.
-     */
-    leave: (input: { readonly moveToTrash: boolean }) => Promise<DesktopBetaActionResult>;
-  };
   notifications: {
     isSupported: () => Promise<boolean>;
     show: (input: DesktopNotificationInput) => Promise<boolean>;
@@ -1760,6 +1760,7 @@ export interface NativeApi {
     getFullThreadDiff: (
       input: OrchestrationGetFullThreadDiffInput,
     ) => Promise<OrchestrationGetFullThreadDiffResult>;
+    artifact: (input: ArtifactRequest) => Promise<ArtifactResult>;
     getInlineVisual: (
       input: OrchestrationGetInlineVisualInput,
     ) => Promise<OrchestrationGetInlineVisualResult>;
@@ -1795,6 +1796,7 @@ export interface NativeApi {
      * than failing — an expired session is a state, not an error.
      */
     status: () => Promise<AccountStatus>;
+    recordOpening: () => Promise<void>;
     billingStatus: () => Promise<AccountBillingStatus>;
     billingCheckout: (input: AccountBillingCheckoutRequest) => Promise<AccountBillingRedirect>;
     billingPortal: () => Promise<AccountBillingRedirect>;
@@ -1911,6 +1913,41 @@ export interface NativeApi {
     subscribe: (input: { projectId: string }) => Promise<void>;
     unsubscribe: (input: { projectId: string }) => Promise<void>;
     onEvent: (callback: (event: ProjectAgentStreamEvent) => void) => () => void;
+  };
+  /** Mates (Beta). Every call fails with "unavailable" on hosts without it. */
+  mates: {
+    list: () => Promise<MatesSnapshot>;
+    ensureMain: (input: MatesEnsureMainInput) => Promise<Mate>;
+    create: (input: MatesCreateInput) => Promise<Mate>;
+    update: (input: MatesUpdateInput) => Promise<Mate>;
+    remove: (input: MatesRemoveInput) => Promise<void>;
+    updateSettings: (input: MatesUpdateSettingsInput) => Promise<MateSettings>;
+    cardAction: (input: MatesCardActionInput) => Promise<MatesCardActionResult>;
+    suggest: (input: MatesSuggestInput) => Promise<MatesSuggestResult>;
+    cancelDelegation: (input: MatesCancelDelegationInput) => Promise<MateDelegation>;
+    mergeProof: (input: MatesMergeProofInput) => Promise<MateMergeProof>;
+    merge: (input: MatesMergeInput) => Promise<MatesMergeResult>;
+    updateBranch: (input: MatesUpdateBranchInput) => Promise<MateMergeProof>;
+    applyLocal: (input: MatesApplyLocalInput) => Promise<MatesApplyLocalResult>;
+    stopAll: (input?: MatesStopAllInput) => Promise<MatesStopAllResult>;
+    react: (input: MatesReactInput) => Promise<MateMessageReactions>;
+    markRead: (input: MatesMarkReadInput) => Promise<Mate>;
+    addRule: (input: MatesAddRuleInput) => Promise<Mate>;
+    removeRule: (input: MatesRemoveRuleInput) => Promise<Mate>;
+    onEvent: (
+      callback: (event: MateStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
+  };
+  /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
+  inboxRecaps: {
+    list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
+    markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
+    markAllRead: () => Promise<ChatRecapsMarkReadResult>;
+    onEvent: (
+      callback: (event: ChatRecapStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
   };
   automation: {
     list: (input?: AutomationListInput) => Promise<AutomationListResult>;

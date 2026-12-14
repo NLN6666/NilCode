@@ -6,7 +6,6 @@ import { it } from "@effect/vitest";
 import { Effect, Exit, Fiber, FileSystem, Layer, PlatformError, Scope, Stream } from "effect";
 import { afterAll, describe, expect, vi } from "vitest";
 import os from "node:os";
-import * as betaOperationalIssue from "../../betaOperationalIssue";
 import * as processRunner from "../../processRunner";
 import { GitHubCliLive } from "./GitHubCli";
 import { ServerSettingsError, WsRpcError, type GitActionProgressEvent } from "@synara/contracts";
@@ -1177,7 +1176,9 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
               "[]",
               "[]",
               "[]",
-              JSON.stringify([prEntry(91, "Custom PR title", "feature/custom-pr-content")]),
+              JSON.stringify([
+                prEntry(91, "Custom PR title", "feature/custom-pr-content", { isDraft: true }),
+              ]),
             ],
           },
         });
@@ -1191,6 +1192,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
 
         expect(result.pr.status).toBe("created");
         expect(result.pr.title).toBe("Custom PR title");
+        expect(result.pr.isDraft).toBe(true);
         expect(generateCalls).toBe(0);
         const createCall = ghCalls.find((call) => call.startsWith("pr create "));
         expect(createCall).toContain(
@@ -1437,7 +1439,9 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
 
       const { manager, ghCalls } = yield* makeManager({
         ghScenario: {
-          prListSequence: [JSON.stringify([prEntry(42, "Existing PR", "feature/existing-pr")])],
+          prListSequence: [
+            JSON.stringify([prEntry(42, "Existing PR", "feature/existing-pr", { isDraft: true })]),
+          ],
         },
       });
       const result = yield* runStackedAction(manager, {
@@ -1448,6 +1452,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
       expect(result.branch.status).toBe("skipped_not_requested");
       expect(result.pr.status).toBe("opened_existing");
       expect(result.pr.number).toBe(42);
+      expect(result.pr.isDraft).toBe(true);
       expect(ghCalls.some((call) => call.startsWith("pr view "))).toBe(false);
     }),
   );
@@ -1654,6 +1659,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
             baseRefName: "main",
             headRefName: "feature/already-created",
             state: "open",
+            isDraft: true,
           },
         },
       });
@@ -1665,6 +1671,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
 
       expect(result.pr.status).toBe("opened_existing");
       expect(result.pr.number).toBe(82);
+      expect(result.pr.isDraft).toBe(true);
       expect(ghCalls.some((call) => call.includes("pr create --base main"))).toBe(true);
       expect(ghCalls.some((call) => call.startsWith(`pr view ${existingPrUrl}`))).toBe(true);
     }),
@@ -2681,10 +2688,6 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
       );
 
       const { manager } = yield* makeManager();
-      const issueReport = vi
-        .spyOn(betaOperationalIssue, "reportBetaOperationalIssue")
-        .mockImplementation(() => {});
-      yield* Effect.addFinalizer(() => Effect.sync(() => issueReport.mockRestore()));
       const events: GitActionProgressEvent[] = [];
 
       const errorMessage = yield* runStackedAction(
@@ -2708,12 +2711,6 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
       );
 
       expect(errorMessage).toContain("hook: fail");
-      expect(issueReport).toHaveBeenCalledExactlyOnceWith({
-        code: "git.commit.failed",
-        reason: "unknown",
-        durationMs: expect.any(Number),
-      });
-      expect(JSON.stringify(issueReport.mock.calls)).not.toContain("hook: fail");
       expect(events).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

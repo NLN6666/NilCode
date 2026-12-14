@@ -29,8 +29,6 @@ import { GitHubCli, type GitHubPullRequestSummary } from "../Services/GitHubCli.
 import { TextGeneration } from "../Services/TextGeneration.ts";
 import { detectPrTemplate } from "../PrTemplateDetection.ts";
 import { buildGitTextGenerationCallInput } from "../textGenerationSelection.ts";
-import { reportBetaOperationalIssue } from "../../betaOperationalIssue.ts";
-import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { appendPullRequestAttribution } from "../gitAttribution.ts";
@@ -1277,6 +1275,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch: existing.baseRefName,
           headBranch: existing.headRefName,
           title: existing.title,
+          isDraft: existing.isDraft,
         };
       }
 
@@ -1359,6 +1358,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch: existingAfterCreateConflict.baseRefName,
           headBranch: existingAfterCreateConflict.headRefName,
           title: existingAfterCreateConflict.title,
+          isDraft: existingAfterCreateConflict.isDraft,
         };
       }
 
@@ -1369,6 +1369,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch,
           headBranch: headContext.headBranch,
           title: prTitle,
+          isDraft: prOptions?.draft ?? false,
         };
       }
 
@@ -1379,6 +1380,7 @@ export const makeGitManager = Effect.gen(function* () {
         baseBranch: created.baseRefName,
         headBranch: created.headRefName,
         title: created.title,
+        isDraft: created.isDraft ?? prOptions?.draft ?? false,
       };
     });
 
@@ -2687,7 +2689,6 @@ The local stash entry was kept for recovery.`,
       const progress = createProgressEmitter(input, options);
       let currentPhase: GitActionProgressPhase | null = null;
 
-      const diagnosticStartedAt = Date.now();
       const runAction = Effect.gen(function* () {
         const initialStatus = yield* gitCore.readActionStatus(input.cwd);
         const textGenerationParams: GitTextGenerationParams = {
@@ -2862,15 +2863,6 @@ The local stash entry was kept for recovery.`,
       });
 
       return yield* runAction.pipe(
-        Effect.tapError((error) =>
-          Effect.sync(() =>
-            reportBetaOperationalIssue({
-              code: `git.${currentPhase ?? "request"}.failed`,
-              reason: diagnosticIssueReason(error.message),
-              durationMs: Date.now() - diagnosticStartedAt,
-            }),
-          ),
-        ),
         Effect.catch((error) =>
           progress
             .emit({

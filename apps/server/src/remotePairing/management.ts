@@ -79,13 +79,7 @@ interface SshCopyProgress {
 /** The release channel this installation pairs and connects as. */
 export function remotePairingChannel(): RemotePairingBundle["channel"] {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
-  return flavor === "beta"
-    ? "beta"
-    : flavor === "canary"
-      ? "canary"
-      : flavor === "production"
-        ? "stable"
-        : "dev";
+  return flavor === "canary" ? "canary" : flavor === "production" ? "stable" : "dev";
 }
 
 export function makeRemoteAccessManagement(
@@ -539,7 +533,12 @@ export function makeRemoteAccessManagement(
               account.hostId,
               bundle,
             );
-            return { kind: "pairing-code", ...code, rootFingerprint: bundle.rootFingerprint };
+            return {
+              kind: "pairing-code",
+              ...code,
+              rootFingerprint: bundle.rootFingerprint,
+              accountAuthority: scope.accountAuthority,
+            };
           } catch (error) {
             await Effect.runPromise(
               options.control.remotePairing.revoke(scope, invitation.inviteId),

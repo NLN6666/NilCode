@@ -6,7 +6,6 @@
 // Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
 //       original order, so CI can run the slices on separate workers.
 
-import * as betaOperationalIssue from "../../betaOperationalIssue";
 import type {
   ClaudeCacheObservation,
   ModelSelection,
@@ -1085,6 +1084,9 @@ describe("ProviderCommandReactor", () => {
       expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe(
         "/compact Keep the established context",
       );
+      // The chat's next turns reuse this process, so it keeps the chat origin.
+      expect(harness.sendTurn.mock.calls[0]?.[1]?.interactiveChat).toEqual({});
+      expect(harness.sendTurn.mock.calls[0]?.[1]).toHaveProperty("claudeCompactionCancellation");
     });
 
     it("retains compaction cancellation when a native steer settles during preflight", async () => {
@@ -1323,18 +1325,7 @@ describe("ProviderCommandReactor", () => {
           }),
         ),
       );
-      const issueReport = vi
-        .spyOn(betaOperationalIssue, "reportBetaOperationalIssue")
-        .mockImplementation(() => {});
-      try {
-        await respondToReview(harness, review, "compact");
-        expect(issueReport).toHaveBeenCalledWith({
-          code: "claude.cache.failed",
-          reason: "unknown",
-        });
-      } finally {
-        issueReport.mockRestore();
-      }
+      await respondToReview(harness, review, "compact");
       const blocker = await Effect.runPromise(
         harness.deliveryRepository.firstBlockingDeliveryForThread({
           consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,

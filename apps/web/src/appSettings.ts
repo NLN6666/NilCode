@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Option, Schema, SchemaTransformation } from "effect";
 import {
   type AssistantDeliveryMode,
+  TurnIdleTimeout,
   CodexAccountConfig,
   DesktopAppIcon,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -45,9 +46,11 @@ import {
   APP_SNAP_SHORTCUT_MODIFIERS,
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
-import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { useLocalStorage } from "./hooks/useLocalStorage";
+import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
+import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
+import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
 import { LANGUAGE_PREFERENCES, normalizeLanguagePreference } from "./i18n/locale";
 import { EnvMode } from "./components/BranchToolbar.logic";
@@ -391,6 +394,28 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
+/** App icons this renderer offers; every build starts on "default". */
+export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
+
+/**
+ * The retired Synara Beta app had its own "beta" icon. Settings saved there, or a
+ * native shell still reporting it, resolve to the default icon so "beta" is never
+ * sent back to the desktop.
+ */
+export function toRendererDesktopAppIcon(icon: DesktopAppIcon): RendererDesktopAppIcon {
+  return icon === "beta" ? "default" : icon;
+}
+
+const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
+  Schema.decodeTo(
+    Schema.Literals(["default", "icon", "dark"]),
+    SchemaTransformation.transform<RendererDesktopAppIcon, DesktopAppIcon>({
+      decode: toRendererDesktopAppIcon,
+      encode: (icon) => icon,
+    }),
+  ),
+);
+
 export const AppSettingsSchema = Schema.Struct({
   language: Schema.Unknown.pipe(
     Schema.decodeTo(
@@ -467,6 +492,9 @@ export const AppSettingsSchema = Schema.Struct({
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
   // Desktop quit dialog: remember interrupted chats and continue them on the next launch.
   resumeChatsAfterQuit: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Desktop quit dialog: ask before quitting while chats are running. Off means
+  // never ask, and the question itself can turn this off.
+  askBeforeQuitting: Schema.Boolean.pipe(withDefaults(() => true)),
   confirmThreadArchive: Schema.Boolean.pipe(withDefaults(() => false)),
   confirmTerminalTabClose: Schema.Boolean.pipe(withDefaults(() => true)),
   diffWordWrap: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -495,6 +523,8 @@ export const AppSettingsSchema = Schema.Struct({
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
   // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
+  // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
   // Server-backed: the word cap for auto-generated thread titles.
@@ -598,9 +628,10 @@ export const AppSettingsSchema = Schema.Struct({
   autoOpenDevicePane: Schema.Boolean.pipe(withDefaults(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(withDefaults(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(withDefaults(() => "off" as const satisfies KeepAwakeMode)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(withDefaults(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
-  desktopAppIcon: DesktopAppIcon.pipe(withDefaults(() => "default" as const)),
+  desktopAppIcon: PersistedDesktopAppIcon.pipe(withDefaults(() => "default" as const)),
   // Local desktop preference: frameless custom title bar on Windows/Linux.
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
@@ -716,15 +747,11 @@ export const AppSettingsSchema = Schema.Struct({
 });
 export type AppSettings = typeof AppSettingsSchema.Type;
 
-/**
- * First-launch icon default per desktop flavor. The schema keeps "default" so
- * persisted renderer state stays stable; the native side owns first-launch
- * defaulting via getAppIcon, and the Appearance reset uses this for its target.
- */
 export function defaultDesktopAppIconForFlavor(
   flavor: SynaraDesktopFlavor | "unknown",
-): DesktopAppIcon {
-  return flavor === "beta" ? "beta" : "default";
+  platform: string,
+): RendererDesktopAppIcon {
+  return flavor === "production" && isMacPlatform(platform) ? "dark" : "default";
 }
 
 /** The settings values and mutation used by a mounted settings panel.
@@ -1782,11 +1809,13 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     devinBinaryPath: settings.providers.devin.binaryPath,
     defaultThreadEnvMode: settings.defaultThreadEnvMode,
     githubInboxIncludeUpstreams: settings.githubInboxIncludeUpstreams,
+    inboxChatRecapsEnabled: settings.inboxChatRecapsEnabled,
     sidechatExpiry: settings.sidechatExpiry,
     threadTitleMaxWords: settings.threadTitleMaxWords,
     enableAssistantStreaming: settings.enableAssistantStreaming,
     enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
     keepAwakeMode: settings.keepAwakeMode,
+    turnIdleTimeout: settings.turnIdleTimeout ?? "default",
     lowerProviderProcessPriority: settings.lowerProviderProcessPriority,
     antigravityBinaryPath: settings.providers.antigravity.binaryPath,
     grokBinaryPath: settings.providers.grok.binaryPath,
@@ -1931,6 +1960,8 @@ export function appSettingsPatchToServerSettingsPatch(
   ) {
     serverPatch.keepAwakeMode = patch.keepAwakeMode;
   }
+  if (hasOwn(patch, "turnIdleTimeout"))
+    serverPatch.turnIdleTimeout = patch.turnIdleTimeout ?? "default";
   if (hasOwn(patch, "lowerProviderProcessPriority")) {
     serverPatch.lowerProviderProcessPriority = Boolean(patch.lowerProviderProcessPriority);
   }
@@ -1939,6 +1970,9 @@ export function appSettingsPatchToServerSettingsPatch(
   }
   if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
     serverPatch.githubInboxIncludeUpstreams = Boolean(patch.githubInboxIncludeUpstreams);
+  }
+  if (hasOwn(patch, "inboxChatRecapsEnabled")) {
+    serverPatch.inboxChatRecapsEnabled = Boolean(patch.inboxChatRecapsEnabled);
   }
   if (
     patch.sidechatExpiry === "1h" ||
@@ -2851,14 +2885,18 @@ export function resolveAssistantDeliveryMode(
 
 /**
  * Resolves the dispatch mode for a composer submit. The preference applies only
- * while a turn is live; Ctrl/Cmd+Enter temporarily selects the opposite mode.
+ * while a turn is live or about to start; Ctrl/Cmd+Enter temporarily selects
+ * the opposite mode. A turn this composer just sent counts as live: in the gap
+ * before it starts (or while a steer restarts it) a message would otherwise
+ * fall back to the queue and wait for the whole turn, even with steer chosen.
  */
 export function resolveFollowUpDispatchMode(input: {
   behavior: FollowUpBehavior;
   hasLiveTurn: boolean;
+  turnStarting?: boolean;
   useOppositeBehavior?: boolean;
 }): FollowUpBehavior {
-  if (!input.hasLiveTurn) {
+  if (!input.hasLiveTurn && !input.turnStarting) {
     return "queue";
   }
   if (!input.useOppositeBehavior) {
@@ -2925,6 +2963,13 @@ function getResolvedDefaultAppSettings(): AppSettings {
   resolvedDefaultAppSettings ??= normalizeAppSettings({
     ...DEFAULT_APP_SETTINGS,
     ...serverSettingsToAppSettings(DEFAULT_SERVER_SETTINGS_VIEW),
+    desktopAppIcon: defaultDesktopAppIconForFlavor(
+      desktopFlavorFromProtocol(
+        typeof window === "undefined" ? undefined : window.location.protocol,
+        import.meta.env.DEV,
+      ),
+      getNavigatorPlatform(),
+    ),
   });
   return resolvedDefaultAppSettings;
 }
@@ -3165,6 +3210,7 @@ export function useAppSettings() {
     const { onboardingCompletedAt: _keepOnboardingCompletedAt, ...resettableDefaults } = defaults;
     setSettings((prev) => ({
       ...DEFAULT_APP_SETTINGS,
+      desktopAppIcon: resettableDefaults.desktopAppIcon,
       onboardingCompletedAt: prev.onboardingCompletedAt,
     }));
     await enqueueServerSettingsMutation(async () => {

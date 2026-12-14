@@ -40,6 +40,7 @@ import {
   makeState,
   makeProject,
   makeReadModelThread,
+  makeUsageLimitRecovery,
   makeReadModel,
   makeShellSnapshot,
   makeReadModelProject,
@@ -240,6 +241,26 @@ describe("store projection", () => {
     const evicted = evictThreadDetailFromClientState(backgrounded, ThreadId.makeUnsafe("thread-1"));
 
     expect(evicted.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(0);
+  });
+
+  it("projects recovery admission and cancellation into sidebar summaries", () => {
+    const thread = makeReadModelThread({});
+    const shell = makeShellSnapshot(thread).threads[0]!;
+    const initial = syncServerShellSnapshot(makeState(makeThread()), makeShellSnapshot(thread));
+    const recovering = applyShellEvent(initial, {
+      kind: "thread-upserted",
+      sequence: 10,
+      thread: { ...shell, usageLimitRecovery: makeUsageLimitRecovery() },
+    });
+    const cleared = applyShellEvent(recovering, {
+      kind: "thread-upserted",
+      sequence: 11,
+      thread: { ...shell, usageLimitRecovery: null },
+    });
+
+    expect(initial.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
+    expect(recovering.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(true);
+    expect(cleared.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
   });
 
   it("trusts the server's background task count over frozen local detail", () => {
@@ -509,6 +530,7 @@ describe("store projection", () => {
     expect(getThreadFromState(restored, threadId)?.claudeCacheReview).toEqual(
       incoming.claudeCacheReview,
     );
+    expect(restored.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(true);
 
     const hydrated = syncServerThreadDetailHotPath(restored, incoming);
     const evicted = evictThreadDetailFromClientState(hydrated, threadId);
@@ -522,6 +544,7 @@ describe("store projection", () => {
       thread: { ...incoming, claudeCacheReview: null },
     });
     expect(getThreadFromState(cleared, threadId)?.claudeCacheReview).toBeNull();
+    expect(cleared.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(false);
   });
 
   it("restores a failed cache review and clears it from an authoritative full snapshot", () => {
@@ -1125,7 +1148,32 @@ describe("store projection", () => {
     expect(threadsOf(next)[0]?.session?.lastError).toBeUndefined();
   });
 
-  it("resolves claude aliases when session provider is claudeAgent", () => {
+  it("resolves versioned claude aliases when session provider is claudeAgent", () => {
+    const initialState = makeState(makeThread());
+    const readModel = makeReadModel(
+      makeReadModelThread({
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "sonnet-4.6",
+        },
+        session: makeReadModelSession(
+          ThreadId.makeUnsafe("thread-1"),
+          "ready",
+          "claudeAgent",
+          "2026-02-27T00:00:00.000Z",
+          { runtimeMode: "approval-required" },
+        ),
+      }),
+    );
+
+    const next = syncServerReadModel(initialState, readModel);
+
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-4-6");
+  });
+
+  // Claude Code resolves a bare alias to its current release; the composer resolves
+  // it against discovery, so the store must not pin it to the static alias table.
+  it("keeps a bare claude alias for discovery to resolve", () => {
     const initialState = makeState(makeThread());
     const readModel = makeReadModel(
       makeReadModelThread({
@@ -1145,7 +1193,7 @@ describe("store projection", () => {
 
     const next = syncServerReadModel(initialState, readModel);
 
-    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-5");
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("sonnet");
   });
 
   it("preserves OpenCode as the active session provider", () => {

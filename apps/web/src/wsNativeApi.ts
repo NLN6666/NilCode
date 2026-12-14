@@ -69,6 +69,7 @@ import {
   DEVICE_WS_METHODS,
   type DeviceEvent,
   type ProjectAgentStreamEvent,
+  type MateStreamEvent,
   COMPUTER_WS_CHANNELS,
   COMPUTER_WS_METHODS,
   type ComputerEvent,
@@ -77,6 +78,7 @@ import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
 import { TASKS_OFFERED_BY_BUILD } from "./tasksSurface";
+import { CHAT_RECAPS_ON, MATES_ON } from "./betaFeatures";
 import { showContextMenuFallback } from "./contextMenuFallback";
 import { requireHttpExternalUrl } from "./lib/externalUrl";
 import { withNativeMenuIcons } from "./lib/nativeMenuIcons";
@@ -594,6 +596,8 @@ export function createWsNativeApi(): NativeApi {
   transport.subscribe(WS_CHANNELS.projectAgentEvent, (message) => {
     projectAgentEventListeners.emit(message.data);
   });
+  // SynMate subscribes on demand via `api.mates.onEvent` so restarting sync after an Alto
+  // plan activation re-opens `mates.subscribe` cleanly without a permanent refused listener.
   transport.subscribe(ORCHESTRATION_WS_CHANNELS.shellEvent, (message) => {
     orchestrationShellEventListeners.emit(message.data);
   });
@@ -1003,6 +1007,7 @@ export function createWsNativeApi(): NativeApi {
         }),
       repairState: () => executionRequest(ORCHESTRATION_WS_METHODS.repairState),
       getTurnDiff: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getTurnDiff, input),
+      artifact: (input) => executionRequest(ORCHESTRATION_WS_METHODS.artifact, input),
       getInlineVisual: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getInlineVisual, input),
       getFullThreadDiff: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.getFullThreadDiff, input),
@@ -1046,6 +1051,7 @@ export function createWsNativeApi(): NativeApi {
     },
     account: {
       status: () => controller.request(WS_METHODS.accountStatus),
+      recordOpening: () => controller.request(WS_METHODS.accountRecordOpening),
       billingStatus: () => controller.request(WS_METHODS.accountBillingStatus),
       billingCheckout: (input) => controller.request(WS_METHODS.accountBillingCheckout, input),
       billingPortal: () => controller.request(WS_METHODS.accountBillingPortal),
@@ -1167,6 +1173,52 @@ export function createWsNativeApi(): NativeApi {
         await transport.unsubscribeProjectAgentEvents(input.projectId);
       },
       onEvent: projectAgentEventListeners.subscribe,
+    },
+    mates: {
+      list: () => executionRequest(WS_METHODS.matesList, {}),
+      ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),
+      create: (input) => executionRequest(WS_METHODS.matesCreate, input),
+      update: (input) => executionRequest(WS_METHODS.matesUpdate, input),
+      remove: (input) => executionRequest(WS_METHODS.matesRemove, input),
+      updateSettings: (input) => executionRequest(WS_METHODS.matesUpdateSettings, input),
+      cardAction: (input) => executionRequest(WS_METHODS.matesCardAction, input),
+      suggest: (input) => executionRequest(WS_METHODS.matesSuggest, input),
+      cancelDelegation: (input) => executionRequest(WS_METHODS.matesCancelDelegation, input),
+      mergeProof: (input) => executionRequest(WS_METHODS.matesMergeProof, input),
+      // Merging waits on GitHub's asynchronous merge, past the default RPC deadline.
+      merge: (input) => executionRequest(WS_METHODS.matesMerge, input, { timeoutMs: 300_000 }),
+      updateBranch: (input) => executionRequest(WS_METHODS.matesUpdateBranch, input),
+      applyLocal: (input) => executionRequest(WS_METHODS.matesApplyLocal, input),
+      stopAll: (input) => executionRequest(WS_METHODS.matesStopAll, input ?? {}),
+      react: (input) => executionRequest(WS_METHODS.matesReact, input),
+      markRead: (input) => executionRequest(WS_METHODS.matesMarkRead, input),
+      addRule: (input) => executionRequest(WS_METHODS.matesAddRule, input),
+      removeRule: (input) => executionRequest(WS_METHODS.matesRemoveRule, input),
+      onEvent: (callback, onAccessError) => {
+        if (!MATES_ON) return () => undefined;
+        return transport.subscribe(
+          WS_CHANNELS.matesEvent,
+          (message) => {
+            callback(message.data);
+          },
+          { onAccessError },
+        );
+      },
+    },
+    inboxRecaps: {
+      list: (input) => executionRequest(WS_METHODS.inboxRecapsList, input ?? {}),
+      markRead: (input) => executionRequest(WS_METHODS.inboxRecapsMarkRead, input),
+      markAllRead: () => executionRequest(WS_METHODS.inboxRecapsMarkAllRead, {}),
+      onEvent: (callback, onAccessError) => {
+        if (!CHAT_RECAPS_ON) return () => undefined;
+        return transport.subscribe(
+          WS_CHANNELS.inboxRecapsEvent,
+          (message) => {
+            callback(message.data);
+          },
+          { onAccessError },
+        );
+      },
     },
     automation: {
       list: (input) => executionRequest(WS_METHODS.automationList, input),

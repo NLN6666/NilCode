@@ -129,6 +129,7 @@ import {
   MenuTrigger,
 } from "./ui/menu";
 import { PanelStateMessage } from "./chat/PanelStateMessage";
+import { CountBadge } from "./ui/count-badge";
 import { type SplitViewPanePanelState } from "../splitViewStore";
 import { formatShortTimestamp } from "../timestampFormat";
 import type { TurnDiffSummary } from "../types";
@@ -138,17 +139,6 @@ const EDITOR_DIFF_OPTIONS_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-f
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 // Stable fallback so memos keyed on the summaries survive renders without a thread.
 const EMPTY_TURN_DIFF_SUMMARIES: TurnDiffSummary[] = [];
-
-function EditorDiffOptionsCountBadge(props: { count: number | undefined }) {
-  if (typeof props.count !== "number" || props.count <= 0) {
-    return null;
-  }
-  return (
-    <span className="ml-auto rounded-full bg-muted px-1.5 text-ui-xs font-medium text-muted-foreground tabular-nums">
-      {props.count}
-    </span>
-  );
-}
 
 function EditorDiffOptionsMenu(props: {
   scopePickerValue: string | null;
@@ -234,7 +224,7 @@ function EditorDiffOptionsMenu(props: {
                 <span className="min-w-0 flex-1 truncate">
                   {resolveDiffPanelScopeLabel(scope, null, t)}
                 </span>
-                <EditorDiffOptionsCountBadge count={props.scopeFileCounts[scope]} />
+                <CountBadge count={props.scopeFileCounts[scope]} className="ml-auto" />
               </MenuRadioItem>
             ))}
             <MenuRadioItem value="allTurns">

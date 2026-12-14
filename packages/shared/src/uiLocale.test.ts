@@ -9,8 +9,8 @@ describe("interface locale resolution", () => {
     expect(resolveUiLocale("system", ["zh-CN"], "production")).toBe("zh-CN");
     expect(resolveUiLocale("en", ["zh-CN", "es"], "production")).toBe("en");
     expect(resolveUiLocale("es", ["zh-CN", "en"], "production")).toBe("es");
-    expect(resolveUiLocale("zh-CN", ["en-US"], "beta")).toBe("zh-CN");
-    expect(resolveUiLocale("system", ["zh-CN"], "beta")).toBe("zh-CN");
+    expect(resolveUiLocale("zh-CN", ["en-US"], "canary")).toBe("zh-CN");
+    expect(resolveUiLocale("system", ["zh-CN"], "canary")).toBe("zh-CN");
   });
 
   it.each(["zh", "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-TW", "ZH-hans-sg"])(

@@ -1,11 +1,14 @@
 import {
   WsRpcError,
+  type ArtifactShareRequest,
+  type ArtifactShareResult,
   type AccountSaveInboxRecapInput,
   type SavedInboxRecap,
   type ListSavedInboxRecapsInput,
   type ListSavedInboxRecapsResponse,
   type SavedInboxRecapIdInput,
 } from "@synara/contracts";
+import type { ProAccountIdentity } from "./proEntitlement";
 import { ACCOUNT_INBOX_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
 import {
@@ -36,6 +39,9 @@ import {
  */
 import { deleteHostIdentity } from "./hostIdentity";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import OS from "node:os";
 
 import type {
@@ -222,7 +228,8 @@ export interface AccountSessionOptions {
 
 export interface AccountSession {
   status(): Promise<AccountStatus>;
-  billingStatus(): Promise<AccountBillingStatus>;
+  recordOpening(): Promise<void>;
+  billingStatus(view?: "entitlement"): Promise<AccountBillingStatus>;
   /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
   remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
@@ -254,6 +261,10 @@ export interface AccountSession {
   /** Abandons a pending SSO attempt, closing its loopback listener. */
   cancelSso(input: AccountCompleteSsoInput): Promise<void>;
   updateProfile(input: AccountUpdateProfileInput): Promise<AccountMe>;
+  artifactShare(
+    input: ArtifactShareRequest,
+    identity: ProAccountIdentity,
+  ): Promise<ArtifactShareResult>;
   saveInboxRecap(input: AccountSaveInboxRecapInput): Promise<SavedInboxRecap>;
   listInboxRecaps(input: ListSavedInboxRecapsInput): Promise<ListSavedInboxRecapsResponse>;
   deleteInboxRecap(input: SavedInboxRecapIdInput): Promise<void>;
@@ -435,6 +446,63 @@ export function createAccountSession(
     return options.client ?? createServerAccountClient(accountUrl);
   }
 
+  let openingInFlight = false;
+  let lastOpening: { scope: string; nextAt: number } | undefined;
+
+  async function productConsentGeneration(): Promise<string | undefined> {
+    const directory = join(baseDir, "product-analytics");
+    const policy = await readFile(join(directory, HOST_USAGE_POLICY_FILE), "utf8")
+      .then(
+        (text) => JSON.parse(text),
+        () => null,
+      )
+      .catch(() => null);
+    if (policy?.enabled !== true || typeof policy.policyId !== "string") return undefined;
+    // The enabled policy is written only by desktop. A separately saved
+    // opt-out also wins when the desktop could not remove the policy file.
+    try {
+      const current = JSON.parse(await readFile(join(directory, "consent.json"), "utf8"));
+      if (current?.enabled !== true) return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    }
+    return policy.policyId;
+  }
+
+  async function recordOpening(): Promise<void> {
+    if (openingInFlight) return;
+    openingInFlight = true;
+    try {
+      const consent = await productConsentGeneration();
+      if (!consent) return;
+      const credentials = await readAccountCredentials(credentialDir);
+      if (!credentials?.userId) return;
+      const scope = JSON.stringify([credentials.accountUrl, credentials.userId, consent]);
+      if (lastOpening?.scope === scope && Date.now() < lastOpening.nextAt) return;
+      lastOpening = { scope, nextAt: Date.now() + 60_000 };
+      const client = clientFor(credentials.accountUrl);
+      await withFreshAccessToken({ baseDir: credentialDir, client, credentials }, async (token) => {
+        const current = await readAccountCredentials(credentialDir);
+        if (
+          current?.accessToken !== token ||
+          current.accountUrl !== credentials.accountUrl ||
+          current.userId !== credentials.userId ||
+          (await productConsentGeneration()) !== consent
+        )
+          return;
+        await client.recordOpening(token);
+        lastOpening = {
+          scope,
+          nextAt: (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000,
+        };
+      });
+    } catch {
+      // The next foreground can retry. Analytics must never affect account or app use.
+    } finally {
+      openingInFlight = false;
+    }
+  }
+
   /**
    * Runs `fn` against the stored session, renewing the access token if needed.
    * Rethrows as-is: callers decide whether an expired session is a state to
@@ -451,9 +519,19 @@ export function createAccountSession(
 
   // Checkout/portal links belong to one identity. Never return an earlier
   // account's billing result after another renderer changes the session.
-  async function withBillingSession<A>(fn: (token: string, client: AccountClient) => Promise<A>) {
+  async function withBillingSession<A>(
+    fn: (token: string, client: AccountClient) => Promise<A>,
+    identity?: ProAccountIdentity,
+  ) {
     const expected = await readAccountCredentials(credentialDir);
     if (!expected) throw new SessionExpiredError();
+    if (
+      identity &&
+      (accountApiIssuer(expected.accountUrl) !== identity.apiIssuer ||
+        expected.userId !== identity.userId ||
+        (expected.organizationId ?? null) !== identity.organizationId)
+    )
+      throw new WorkspaceAccessChangedError();
     const client = clientFor(expected.accountUrl);
     const assertCurrentAccount = async (accessToken: string) => {
       const current = await readAccountCredentials(credentialDir);
@@ -1145,19 +1223,9 @@ export function createAccountSession(
       return timing.settle(result);
     },
 
-    /**
-     * Writes the profile, then renames the workspace when it differs.
-     *
-     * The profile goes FIRST because it is where the user-recoverable
-     * conflict surfaces: `handle_taken` must leave everything unchanged, and
-     * renaming first would make a handle conflict a permanent partial rename
-     * (the org renamed, the dialog still open asking for another handle).
-     * With the rename second, a handle conflict changes nothing; a rename
-     * failure after a saved profile costs only re-submitting the same form,
-     * which upserts the identical profile and retries the rename. The rename
-     * answers with the same `/me` body, so whichever call ran last provides
-     * the current answer.
-     */
+    artifactShare(input, identity) {
+      return withBillingSession((token, client) => client.artifactShare(token, input), identity);
+    },
     saveInboxRecap(input) {
       requireInboxRecaps();
       return withSession(async (token, client) => {
@@ -1180,6 +1248,19 @@ export function createAccountSession(
       return withSession((token, client) => client.deleteInboxRecap(token, input.id));
     },
 
+    /**
+     * Writes the profile, then renames the workspace when it differs.
+     *
+     * The profile goes FIRST because it is where the user-recoverable
+     * conflict surfaces: `handle_taken` must leave everything unchanged, and
+     * renaming first would make a handle conflict a permanent partial rename
+     * (the org renamed, the dialog still open asking for another handle).
+     * With the rename second, a handle conflict changes nothing; a rename
+     * failure after a saved profile costs only re-submitting the same form,
+     * which upserts the identical profile and retries the rename. The rename
+     * answers with the same `/me` body, so whichever call ran last provides
+     * the current answer.
+     */
     async updateProfile(input) {
       requireAccountProfileSync();
       const { workspaceName, ...profile } = input;
@@ -1210,8 +1291,9 @@ export function createAccountSession(
       return withSession((token, client) => client.getUsageSummary(token, input.utcOffsetMinutes));
     },
 
-    async billingStatus() {
-      const status = await withBillingSession((token, client) => client.billingStatus(token));
+    recordOpening,
+    async billingStatus(view) {
+      const status = await withBillingSession((token, client) => client.billingStatus(token, view));
       // A host refused for lack of access may retry its own authorization now.
       const granted = status.access === "granted";
       if (granted) {

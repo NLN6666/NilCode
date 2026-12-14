@@ -64,6 +64,8 @@ import {
 } from "../../codexAppServerManager.ts";
 import {
   evaluateAcpTurnIdleTick,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import { AgentGatewayCredentials } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
@@ -138,6 +140,7 @@ const CODEX_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
 const CODEX_TURN_WATCHDOG_INTERVAL_MS = 15_000;
 
 interface CodexTurnWatchdogEntry {
+  readonly idleTimeoutMs: number;
   readonly turnId: TurnId;
   lastActivityAt: number;
 }
@@ -188,7 +191,7 @@ function compactCodexNativeEventForIngress(event: ProviderEvent): {
   return { event: compactedEvent, bytes: compactedBytes };
 }
 
-export interface CodexAdapterLiveOptions {
+export interface CodexAdapterLiveOptions extends TurnIdlePolicy {
   readonly manager?: CodexAppServerManager;
   readonly makeManager?: (services?: ServiceMap.ServiceMap<never>) => CodexAppServerManager;
   readonly nativeEventLogPath?: string;
@@ -2263,7 +2266,12 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
     };
 
     const armTurnWatchdog = (threadId: ThreadId, turnId: TurnId): void => {
-      turnWatchdogs.set(threadId, { turnId, lastActivityAt: Date.now() });
+      const previous = turnWatchdogs.get(threadId);
+      const idleTimeoutMs =
+        previous?.turnId === turnId
+          ? previous.idleTimeoutMs
+          : turnIdleBudgetMs(options, CODEX_TURN_IDLE_TIMEOUT_MS);
+      turnWatchdogs.set(threadId, { turnId, idleTimeoutMs, lastActivityAt: Date.now() });
       ensureWatchdogTicker();
     };
 
@@ -2314,7 +2322,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           isTurnActive: manager.isTurnActive(threadId, entry.turnId),
           isAwaitingHuman: manager.isAwaitingHumanResponse(threadId),
           idleMs,
-          idleTimeoutMs: CODEX_TURN_IDLE_TIMEOUT_MS,
+          idleTimeoutMs: entry.idleTimeoutMs,
         });
         if (decision === "continue") {
           continue;

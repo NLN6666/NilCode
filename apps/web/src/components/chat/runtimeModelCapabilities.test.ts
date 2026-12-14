@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   getRuntimeAwareModelCapabilities,
+  matchesPersistedClaudeModel,
   resolveRuntimeModelDescriptor,
 } from "./runtimeModelCapabilities";
 import {
@@ -109,6 +110,16 @@ describe("withCloudModelDescriptors", () => {
       "supportedReasoningEfforts",
     );
   });
+});
+
+it("retains saved Auto support for a floating Claude alias without live discovery", () => {
+  expect(matchesPersistedClaudeModel("opus", "claude-opus-5-5", [])).toBe(true);
+  expect(matchesPersistedClaudeModel("opus", "claude-sonnet-5-5", [])).toBe(false);
+  expect(
+    matchesPersistedClaudeModel("sonnet", "claude-sonnet-5", [
+      { slug: "claude-sonnet-5", name: "Sonnet 5", aliases: ["sonnet"] },
+    ]),
+  ).toBe(true);
 });
 
 describe("resolveRuntimeModelDescriptor", () => {

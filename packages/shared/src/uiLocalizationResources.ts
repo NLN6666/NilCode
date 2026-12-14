@@ -6,6 +6,8 @@ import common0 from "./locales/en/common.json";
 import computer0 from "./locales/en/computer.json";
 import automation0 from "./locales/en/automation.json";
 import git0 from "./locales/en/git.json";
+import mates0 from "./locales/en/mates.json";
+import matesEditor0 from "./locales/en/matesEditor.json";
 import chat1 from "./locales/es/chat.json";
 import onboarding1 from "./locales/es/onboarding.json";
 import workspace1 from "./locales/es/workspace.json";
@@ -22,6 +24,10 @@ import common2 from "./locales/zh-CN/common.json";
 import computer2 from "./locales/zh-CN/computer.json";
 import automation2 from "./locales/zh-CN/automation.json";
 import git2 from "./locales/zh-CN/git.json";
+import mates1 from "./locales/es/mates.json";
+import matesEditor1 from "./locales/es/matesEditor.json";
+import mates2 from "./locales/zh-CN/mates.json";
+import matesEditor2 from "./locales/zh-CN/matesEditor.json";
 export const uiLocalizationResources = {
   en: {
     chat: chat0,
@@ -32,6 +38,8 @@ export const uiLocalizationResources = {
     computer: computer0,
     automation: automation0,
     git: git0,
+    mates: mates0,
+    matesEditor: matesEditor0,
   },
   es: {
     chat: chat1,
@@ -42,6 +50,8 @@ export const uiLocalizationResources = {
     computer: computer1,
     automation: automation1,
     git: git1,
+    mates: mates1,
+    matesEditor: matesEditor1,
   },
   "zh-CN": {
     chat: chat2,
@@ -52,5 +62,7 @@ export const uiLocalizationResources = {
     computer: computer2,
     automation: automation2,
     git: git2,
+    mates: mates2,
+    matesEditor: matesEditor2,
   },
 } as const;

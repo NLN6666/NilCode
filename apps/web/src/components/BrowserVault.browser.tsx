@@ -9,7 +9,6 @@ const harness = vi.hoisted(() => ({ api: undefined as BrowserVaultMethods | unde
 vi.mock("~/nativeApi", () => ({ readNativeApi: () => ({ browser: { vault: harness.api } }) }));
 import { BrowserVaultButton, BrowserVaultDialog } from "./BrowserVault";
 import { BrowserCookieImport } from "./BrowserCookieImport";
-import { SafariAccessOnboarding, SAFARI_ACCESS_STORAGE_KEY } from "./SafariAccessOnboarding";
 
 let state: BrowserVaultSnapshot;
 let changed: () => void;
@@ -60,12 +59,10 @@ beforeEach(() => {
 });
 
 describe("browser saved logins", () => {
-  it("still reports actual permission denial after continuing past Safari setup", async () => {
+  it("reports actual Safari permission denial without a setup sheet in the way", async () => {
     const previous = window.desktopBridge;
-    const previousDecision = localStorage.getItem(SAFARI_ACCESS_STORAGE_KEY);
     const api = harness.api!;
     try {
-      localStorage.removeItem(SAFARI_ACCESS_STORAGE_KEY);
       window.desktopBridge = {
         ...previous,
         safariAccess: {
@@ -86,24 +83,15 @@ describe("browser saved logins", () => {
         platform: "macos",
       });
       await render(
-        <SafariAccessOnboarding>
-          <BrowserCookieImport
-            api={api}
-            destination={{
-              threadId: ThreadId.makeUnsafe("cookie-test"),
-              tabId: "tab",
-              origin: "https://example.test",
-            }}
-          />
-        </SafariAccessOnboarding>,
+        <BrowserCookieImport
+          api={api}
+          destination={{
+            threadId: ThreadId.makeUnsafe("cookie-test"),
+            tabId: "tab",
+            origin: "https://example.test",
+          }}
+        />,
       );
-      await page.getByRole("button", { name: "Open System Settings" }).click();
-      await expect
-        .element(page.getByRole("status"))
-        .toHaveTextContent(
-          "System Settings is open. Once Synara is switched on, quit and reopen it.",
-        );
-      await page.getByRole("button", { name: "Not now" }).click();
       await page.getByRole("button", { name: "Import browser cookies" }).click();
       await page.getByRole("button", { name: "Import for this site" }).click();
       await expect.element(page.getByRole("status")).toHaveTextContent("macOS denied access");
@@ -111,8 +99,6 @@ describe("browser saved logins", () => {
     } finally {
       if (previous) window.desktopBridge = previous;
       else delete window.desktopBridge;
-      if (previousDecision === null) localStorage.removeItem(SAFARI_ACCESS_STORAGE_KEY);
-      else localStorage.setItem(SAFARI_ACCESS_STORAGE_KEY, previousDecision);
     }
   });
 
@@ -173,6 +159,64 @@ describe("browser saved logins", () => {
     await page.getByRole("button", { name: "Import all sites" }).click();
     await expect.element(page.getByRole("status")).toHaveTextContent("0 cookies imported");
   });
+
+  it.each(["failed", "empty", "unchanged"] as const)(
+    "requires fresh whole-profile consent after %s source discovery on reopen",
+    async (outcome) => {
+      const api = harness.api!;
+      const sources = [{ id: "chrome", name: "Chrome" }];
+      const discoverSources = vi.mocked(api.cookieSources).mockResolvedValueOnce(sources);
+      if (outcome === "failed") discoverSources.mockRejectedValueOnce(new Error("unavailable"));
+      else discoverSources.mockResolvedValueOnce(outcome === "empty" ? [] : sources);
+      vi.mocked(api.cookieProfiles).mockResolvedValue([{ id: "Default", name: "Default" }]);
+
+      await render(
+        <BrowserCookieImport
+          api={api}
+          destination={{
+            threadId: ThreadId.makeUnsafe("cookie-test"),
+            tabId: "blank-tab",
+            origin: null,
+          }}
+        />,
+      );
+      const toggle = page.getByRole("button", { name: "Import browser cookies" });
+      const submit = page.getByRole("button", { name: "Import all sites" });
+      const checkbox = page.getByRole("checkbox");
+      await toggle.click();
+      await checkbox.click();
+      await expect.element(submit).toBeEnabled();
+
+      await toggle.click();
+      await toggle.click();
+      await expect.element(toggle).toBeEnabled();
+      await expect.element(checkbox).not.toBeChecked();
+      await expect.element(submit).toBeDisabled();
+      expect(api.importCookies).not.toHaveBeenCalled();
+
+      if (outcome === "unchanged") {
+        await checkbox.click();
+        await expect.element(submit).toBeEnabled();
+        await submit.click();
+        expect(api.importCookies).toHaveBeenCalledExactlyOnceWith({
+          threadId: "cookie-test",
+          tabId: "blank-tab",
+          browser: "chrome",
+          profile: "Default",
+          scope: "profile",
+          confirmed: true,
+        });
+      } else {
+        await expect
+          .element(page.getByRole("status"))
+          .toHaveTextContent("Cookie import is unavailable");
+        await expect
+          .element(page.getByRole("combobox", { name: "Cookie source profile" }))
+          .not.toHaveTextContent("Default");
+        expect(api.cookieProfiles).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it.each([
     [{ code: "reader_failed", stage: "parse" }, "cookie-format failure"],

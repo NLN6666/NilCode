@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
+import { MateServiceError } from "./mates/Services/MateService";
+import { ChatRecapServiceError } from "./chatRecaps/Services/ChatRecapService";
 import { createPresentableLocalPreviewGrant, toWsRpcError } from "./wsRpc";
 import {
   OrchestrationCommandInvariantError,
@@ -11,6 +13,20 @@ import {
   OrchestrationCommandTimeoutError,
   ProviderDeliveryRecoveryError,
 } from "./orchestration/Errors";
+
+describe("Alto access errors", () => {
+  it.each([
+    ["billing-pending", "BILLING_PENDING", true],
+    ["billing-unavailable", "BILLING_UNAVAILABLE", true],
+    ["sign-in-required", "SIGN_IN_REQUIRED", false],
+    ["subscription-required", "SUBSCRIPTION_REQUIRED", false],
+  ] as const)("preserves %s for Mates and Inbox", (code, wireCode, retryable) => {
+    for (const ServiceError of [MateServiceError, ChatRecapServiceError]) {
+      const error = new ServiceError({ code, message: "Access check" });
+      expect(toWsRpcError(error, "Failed")).toMatchObject({ code: wireCode, retryable });
+    }
+  });
+});
 
 describe("orchestration RPC rejection evidence", () => {
   it.each([

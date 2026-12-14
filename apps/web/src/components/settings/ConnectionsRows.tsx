@@ -22,11 +22,8 @@ import {
   TRANSPORT_LABELS,
   type HostReachability,
 } from "~/lib/hosts/reachability";
-import {
-  fingerprintGroups,
-  remoteDeviceKind,
-  trustedDeviceActivityLabel,
-} from "~/lib/hosts/remoteAccess";
+import { remoteDeviceKind, trustedDeviceActivityLabel } from "~/lib/hosts/remoteAccess";
+import { fingerprintGroups } from "@synara/shared/remotePairing";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import {
   DeviceComputerIcon,

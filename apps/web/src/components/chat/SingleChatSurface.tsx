@@ -18,7 +18,10 @@ import {
 } from "react";
 import type { EditorLeaveGuard } from "../EditorWorkspaceView";
 
-import { closeDockTerminalPane } from "../../hooks/useTerminalSurfaceController";
+import {
+  closeDockTerminalPane,
+  toggleDockTerminalPane,
+} from "../../hooks/useTerminalSurfaceController";
 import { useAppSettings } from "../../appSettings";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useDaemonStore } from "../../daemonStore";
@@ -154,6 +157,7 @@ const EditorWorkspaceView = lazy(() =>
   })),
 );
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const ArtifactDockPane = lazy(() => import("../artifacts/ArtifactDockPane"));
 const CanvasDockPane = lazy(() => import("../canvas/CanvasDockPane"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const ServicesPanel = lazy(() => import("../services/ServicesPanel"));
@@ -227,6 +231,7 @@ export function SingleChatSurface(props: {
   const openPane = useRightDockStore((store) => store.openPane);
   const toggleSingletonPane = useRightDockStore((store) => store.toggleSingletonPane);
   const closePane = useRightDockStore((store) => store.closePane);
+  const removePane = useRightDockStore((store) => store.removePane);
   const movePane = useRightDockStore((store) => store.movePane);
   const setActivePane = useRightDockStore((store) => store.setActivePane);
   const setDockOpen = useRightDockStore((store) => store.setDockOpen);
@@ -476,6 +481,10 @@ export function SingleChatSurface(props: {
     const nextOpen = !renderDockState.open;
     syncSharedBrowserVisibilityForDockOpenChange(nextOpen);
     setDockOpen(props.threadId, nextOpen);
+  };
+  const handleToggleDockTerminal = () => {
+    requestImmediateDockHydration("terminal");
+    toggleDockTerminalPane(props.threadId);
   };
   const handleOpenBrowserUrl = () => {
     requestImmediateDockHydration("browser");
@@ -999,7 +1008,7 @@ export function SingleChatSurface(props: {
     dockState,
     existingThreadIds,
     threadsHydrated,
-    closePane,
+    removePane,
   });
   const editorProjectOptions = projects.flatMap((project) =>
     project.kind === "project" ? [{ id: project.id, name: project.name }] : [],
@@ -1217,7 +1226,7 @@ export function SingleChatSurface(props: {
               hostThreadId={props.threadId}
               projectId={props.projectId}
               isActive={context.isActive && dockState.open}
-              onClosePanel={() => closePane(props.threadId, pane.id)}
+              onClosePanel={() => removePane(props.threadId, pane.id)}
             />
           </Suspense>
         );
@@ -1275,6 +1284,20 @@ export function SingleChatSurface(props: {
         );
       case "subagents":
         return <SubagentsDockPane hostThreadId={props.threadId} />;
+      case "artifact":
+        return pane.artifactId ? (
+          <Suspense
+            fallback={<PanelStateMessage>{t("workspace:artifactLoading")}</PanelStateMessage>}
+          >
+            <ArtifactDockPane
+              threadId={props.threadId}
+              artifactId={pane.artifactId}
+              onClose={() => closePane(props.threadId, pane.id)}
+            />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
+        );
       case "canvas":
         // Without Synara Pro the pane shows the locked view; the canvas itself never mounts.
         if (canvasAccess !== "granted")
@@ -1489,6 +1512,7 @@ export function SingleChatSurface(props: {
               panelState={chatPanelState}
               onToggleDiff={handleToggleDiff}
               onToggleRightDock={handleToggleRightDock}
+              onToggleDockTerminal={handleToggleDockTerminal}
               onToggleBrowser={handleToggleBrowser}
               onOpenBrowserUrl={handleOpenBrowserUrl}
               onOpenTurnDiff={handleOpenTurnDiff}

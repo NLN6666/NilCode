@@ -274,11 +274,7 @@ function resolveSessionCwd(
   inputCwd: string | undefined,
   config: ServerConfigShape,
 ): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    serverCwd: config.cwd,
-    homeDir: config.homeDir,
-  });
+  return resolveAcpSessionCwd(inputCwd, { cwd: config.cwd, homeDir: config.homeDir });
 }
 
 function timeoutError(method: string): ProviderAdapterRequestError {

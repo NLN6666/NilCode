@@ -497,6 +497,49 @@ async function runCodex(
   }
 }
 
+const CODEX_VERSION_PROBE_TIMEOUT_MS = 5_000;
+
+function probeCodexVersion(
+  binaryPath: string,
+  cwd: string,
+  env: Record<string, string>,
+  signal: AbortSignal,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawnProcess(binaryPath, ["--version"], {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      ownProcessGroup: true,
+    });
+    let output = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      const version = error ? null : parseCodexCliVersion(output);
+      if (version !== null && isCodexCliVersionSupported(version)) {
+        resolve(version);
+        return;
+      }
+      child.kill();
+      reject(error ?? new Error("unsupported Codex CLI version"));
+    };
+    const onAbort = () => finish(new Error("aborted"));
+    const timer = setTimeout(
+      () => finish(new Error("version probe timed out")),
+      CODEX_VERSION_PROBE_TIMEOUT_MS,
+    );
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+    child.on("error", (error) => finish(error));
+    child.on("close", () => finish());
+  });
+}
+
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -613,15 +656,6 @@ export const make = Effect.gen(function* () {
         },
         catch: () => new AdvisorInferenceError("prepare"),
       });
-      const catalogPath = path.join(homePath, "models.json");
-      yield* writePrivateFileString(
-        catalogPath,
-        buildCodexTextGenerationModelCatalog(resolveApiModelId(selection)),
-      );
-      yield* writePrivateFileString(
-        path.join(homePath, "config.toml"),
-        buildCodexTextGenerationRuntimeConfig(prepared.config.content, catalogPath),
-      );
       const env = yield* Effect.try({
         try: () =>
           buildCodexTextGenerationChildEnv({
@@ -637,13 +671,29 @@ export const make = Effect.gen(function* () {
       });
       env.PWD = cwd;
       applyProxySetting(env, input.proxy);
+      const binaryPath = codex?.binaryPath?.trim() || "codex";
+      // Which tool settings the CLI accepts depends on its version, so probe it
+      // with the same isolated environment before writing the private config.
+      const codexVersion = yield* Effect.tryPromise({
+        try: (signal) => probeCodexVersion(binaryPath, cwd, env, signal),
+        catch: () => new AdvisorInferenceError("prepare"),
+      });
+      const catalogPath = path.join(homePath, "models.json");
+      yield* writePrivateFileString(
+        catalogPath,
+        buildCodexTextGenerationModelCatalog(resolveApiModelId(selection)),
+      );
+      yield* writePrivateFileString(
+        path.join(homePath, "config.toml"),
+        buildCodexTextGenerationRuntimeConfig(prepared.config.content, catalogPath, codexVersion),
+      );
       return {
-        binaryPath: codex?.binaryPath?.trim() || "codex",
+        binaryPath,
         cwd,
         env,
         args: [
           "app-server",
-          ...buildCodexTextGenerationCliConfigArgs(catalogPath),
+          ...buildCodexTextGenerationCliConfigArgs(catalogPath, codexVersion),
           ...(effort === undefined
             ? []
             : ["--config", `model_reasoning_effort=${JSON.stringify(effort)}`]),

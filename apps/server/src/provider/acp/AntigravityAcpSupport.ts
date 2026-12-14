@@ -16,7 +16,7 @@ import { resolveExecutionWorkspacePath } from "@synara/shared/wslBridge";
 
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import * as AcpErrors from "./AcpErrors.ts";
-import { parseAntigravityCliModelLabel } from "../antigravityCli.ts";
+import { parseAntigravityCliModelLabel, withAntigravityFileTokenStore } from "../antigravityCli.ts";
 import {
   availableAuthMethodIds,
   findSelectConfig,
@@ -98,7 +98,9 @@ export function buildAntigravityAcpSpawnInput(
       ]),
     ],
     cwd,
-    preparedEnv: buildProviderChildEnvironment({ provider: "antigravity", baseEnv }),
+    preparedEnv: withAntigravityFileTokenStore(
+      buildProviderChildEnvironment({ provider: "antigravity", baseEnv }),
+    ),
   };
 }
 

@@ -47,6 +47,7 @@ import {
   resolveNewThreadTarget,
 } from "../lib/projectShortcutTargets";
 import { resolveInheritedThreadContext } from "../lib/threadBootstrap";
+import { isCodeEditorFocused } from "../lib/codeEditorFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { startFreshChatForActiveSurface } from "../lib/startContainerChat";
@@ -82,6 +83,7 @@ import {
 import type { SidebarResizableOptions } from "~/components/ui/sidebar";
 import { cn, getNavigatorPlatform } from "~/lib/utils";
 import { t } from "~/i18n";
+import { useMateProjectIds, withoutMateHubs } from "~/mates/mateHubs";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
@@ -302,9 +304,15 @@ function ChatRouteGlobalShortcuts() {
       ),
     [activeSpaceId, projects, workspacePaths],
   );
+  // Mates are Hubs too, but a new Hub chat never lands in one.
+  const mateProjectIds = useMateProjectIds();
   const groupProjects = useMemo(
-    () => projects.filter((project) => isGroupContainerProject(project, workspacePaths)),
-    [projects, workspacePaths],
+    () =>
+      withoutMateHubs(
+        projects.filter((project) => isGroupContainerProject(project, workspacePaths)),
+        mateProjectIds,
+      ),
+    [mateProjectIds, projects, workspacePaths],
   );
   const currentProjectId = resolveCurrentProjectTargetId(
     activeSpaceProjects,
@@ -440,6 +448,9 @@ function ChatRouteGlobalShortcuts() {
         terminalFocus: isTerminalFocused(),
         terminalOpen,
         terminalWorkspaceOpen,
+        // The code editor handles its own chords (Mod+S saves the file), so the
+        // dispatcher must know it has focus before claiming a shared chord.
+        editorFocus: isCodeEditorFocused(),
       };
       const frame = readWorkspaceFrame();
       if (
@@ -600,6 +611,7 @@ function ChatRouteGlobalShortcuts() {
               terminalFocus: isTerminalFocused(),
               terminalOpen,
               terminalWorkspaceOpen,
+              editorFocus: isCodeEditorFocused(),
             }}
           />
         </Suspense>

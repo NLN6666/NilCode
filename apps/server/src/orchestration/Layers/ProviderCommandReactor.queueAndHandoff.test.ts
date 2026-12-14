@@ -24,6 +24,7 @@ import {
   ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterValidationError,
+  ProviderValidationError,
 } from "../../provider/Errors.ts";
 import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/OrchestrationEventDeliveries.ts";
@@ -445,6 +446,83 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("keeps a replacement running when a delegation Stop reaches the reactor late", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const handoff = asTurnId("turn-handoff");
+    const replacement = asTurnId("turn-replacement");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff",
+      status: "running",
+      activeTurnId: handoff,
+      at: now,
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff"),
+        threadId,
+        turnId: handoff,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: replacement });
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+    expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
+  });
+
+  it("retries a durable delegation Stop after provider lifecycle lock contention", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-handoff-lock-contention");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff-lock-contention",
+      status: "running",
+      activeTurnId: turnId,
+      at: now,
+    });
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: turnId });
+    harness.interruptTurn.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderValidationError({
+          operation: "ProviderService.interruptTurn",
+          issue: "The provider lifecycle is busy.",
+          reason: "lifecycle-busy",
+        }),
+      ),
+    );
+    const dispatched = await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff-lock-contention"),
+        threadId,
+        turnId,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).toHaveBeenCalledTimes(2);
+    expect(harness.interruptTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId, turnId, exactTurnId: true }),
+    );
+    const delivery = await Effect.runPromise(
+      harness.deliveryRepository.getDelivery({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: dispatched.sequence,
+      }),
+    );
+    expect(Option.getOrThrow(delivery)).toMatchObject({ state: "succeeded", attemptCount: 2 });
+  });
+
   it("promotes a queued turn immediately when the provider turn already settled", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
@@ -568,6 +646,103 @@ describe("ProviderCommandReactor", () => {
     ).threads[0]?.messages.find((entry) => entry.id === "msg-steer-codex");
     expect(message?.turnId).toBeNull();
     expect(message?.startsNewTurn).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "rides the live turn when the chat-mode Computer default asks for tools the session lacks",
+      text: "change of plan",
+      computerControlMode: "chat" as const,
+      native: true,
+    },
+    {
+      name: "interrupts the live turn for an explicit /computer-use steer the session cannot serve",
+      text: "/computer-use open the settings",
+      computerControlMode: "request" as const,
+      native: false,
+    },
+  ])("$name", async ({ text, computerControlMode, native }) => {
+    // A thread another agent created starts without Computer tools, while the
+    // user's composer sends with its chat-mode default on.
+    const registry = makeAgentGatewaySessionRegistry();
+    const harness = await createHarness({
+      threadModelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
+      gatewaySessions: registry,
+    });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-agent-started");
+    const now = new Date().toISOString();
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-agent-bootstrap"),
+        threadId,
+        message: {
+          messageId: asMessageId("msg-agent-bootstrap"),
+          role: "user",
+          text: "review these PRs",
+          attachments: [],
+        },
+        enableComputerControl: false,
+        computerControlMode: "off",
+        dispatchOrigin: "agent",
+        runtimeMode: "approval-required",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    expect(registry.computerControlProvisioned?.(threadId, "claudeAgent")).toBe(false);
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: turnId });
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-running-agent-thread",
+      status: "running",
+      providerName: "claudeAgent",
+      activeTurnId: turnId,
+      at: now,
+    });
+    harness.sendTurn.mockClear();
+    harness.startSession.mockClear();
+    harness.steerTurn.mockClear();
+    harness.interruptTurn.mockClear();
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-steer-without-computer"),
+        threadId,
+        message: {
+          messageId: asMessageId("msg-steer-without-computer"),
+          role: "user",
+          text,
+          attachments: [],
+        },
+        enableComputerControl: true,
+        computerControlMode,
+        dispatchMode: "steer",
+        dispatchOrigin: "user",
+        runtimeMode: "approval-required",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt: now,
+      }),
+    );
+
+    if (native) {
+      await waitFor(() => harness.steerTurn.mock.calls.length === 1);
+    } else {
+      await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+    }
+    await harness.drain();
+    expect(harness.steerTurn).toHaveBeenCalledTimes(native ? 1 : 0);
+    expect(harness.interruptTurn).toHaveBeenCalledTimes(native ? 0 : 1);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    // Riding the live turn never restarts the session to install tools.
+    expect(harness.startSession).not.toHaveBeenCalled();
+    const message = (
+      await Effect.runPromise(harness.engine.getReadModel())
+    ).threads[0]?.messages.find((entry) => entry.id === "msg-steer-without-computer");
+    expect(message?.startsNewTurn).toBe(!native);
   });
 
   it("dispatches a codex steer as a queued turn when the live provider turn already settled", async () => {
@@ -3707,6 +3882,8 @@ describe("ProviderCommandReactor", () => {
         provider: "claudeAgent",
         modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
       });
+      // The user's next turns reuse this process, so it starts with the chat origin.
+      expect(harness.startSessionWithOutcome.mock.calls.at(-1)?.[2]?.interactiveChat).toEqual({});
       await waitFor(async () =>
         Boolean(
           (await readHarnessThread(harness))?.activities.some(

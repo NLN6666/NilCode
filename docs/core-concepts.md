@@ -60,7 +60,7 @@ decoration pauses while its chat is hidden.
   that chat’s owning computer; disconnected rows cannot make changes.
 - **Code review** — pull requests and issues from the GitHub repositories of your projects, with a
   detail pane and three actions on every item (see [Code review](#code-review))
-- **Tasks** (Stable and Beta) — a to-do list for anything you need to do, with or without
+- **Tasks** — a to-do list for anything you need to do, with or without
   a project. Select a to-do to open its floating card, then hand it to an agent with **Start**: pick the
   provider, model, and effort, the project or folder it works in, and a new or existing chat. The
   agent receives the to-do's current title and note. The to-do then follows the chat's status — Running, Needs you, Review when the agent finishes, or
@@ -81,10 +81,10 @@ decoration pauses while its chat is hidden.
   ordinary project; local composer drafts remain client-only. Gateway draft creation uses
   the local checkout; isolated worktree callers can create a task instead. These tools do
   not change the Tasks to-do records; the `synara_*_todo` tools do.
-- **Inbox** (Stable and Beta) — chats needing attention, running and finished work, review
+- **Inbox** — chats needing attention, running and finished work, review
   requests, and the day’s agent recap, starting at 4am. Inbox also shows today’s due and overdue
   to-dos: add one due today, or select it to edit and delegate through the same card as Tasks.
-  **All tasks** opens the complete backlog in both Stable and Beta.
+  **All tasks** opens the complete backlog.
 - **Conversation** — user messages, agent responses, plans, tools, approvals, and subagent activity.
   The composer strip shows the live turn's subagents. The Environment panel's **Subagents** row
   summarizes all of them (running, queued, and done); clicking it opens the full list in the right dock,
@@ -117,14 +117,24 @@ decoration pauses while its chat is hidden.
 You do not need every surface open at once. Bring each one in when it answers a question: what is
 running, what changed, whether the UI works, or whether the task is safe to ship.
 
-Desktop quit requests ask for confirmation even when no chats are running. On macOS,
-⌘Q quits the application after confirmation. Cmd/Ctrl+W closes the focused terminal or
-workspace view, or the active open chat tab when available. If no surface handles the chord,
-macOS ⌘W confirms closing the window while the application and its running chats stay active.
-Quitting with no open window uses a native confirmation. With an open window and running chats, the quit dialog lists the work that
-will stop and offers to resume it automatically on the next launch. On macOS and Linux, a SIGINT
-or SIGTERM from a terminal or a script, such as `bun run canary:stop`, shuts the app down without
-asking.
+Desktop quit asks while a chat is running, and only while "Ask before quitting" is on: the
+question offers to turn that off, and Settings → Advanced turns it back on. It also asks, even with
+the question turned off, when the local backend cannot report what is running; confirming then
+quits without stopping anything, and the next launch recovers any interrupted turn. With nothing running it quits
+straight away. ⌘Q while the question is open confirms it through the same interrupt and resume
+path as the Quit button, and ↩ presses the focused Quit button. On macOS, ⌘Q quits the application
+after that confirmation. Cmd/Ctrl+W closes the focused terminal or workspace view, or the active
+open chat tab when available. On macOS, closing the window then hides it: the application and its
+running chats stay active, and the Dock icon brings the window back. On Windows and Linux, closing
+the window quits after the same question, and closing it again while the question is open
+confirms it. If no page can show the question, Synara skips it and
+quits; it never falls back to a native alert. The quit dialog lists work running on this desktop
+and offers to resume eligible turns on the next launch. Background-only tasks are listed but do
+not resume automatically. Synara verifies the work against its local backend and asks again if
+new work appeared before you confirmed. Work on a remote computer keeps running, and chats you
+explicitly stopped stay stopped. A resume claim that still has not dispatched a day later is
+dropped rather than retried on every launch. On macOS and Linux, a SIGINT or SIGTERM from a
+terminal or a script, such as `bun run canary:stop`, shuts the app down without asking.
 
 After an unexpected server shutdown, Synara automatically continues ordinary chats that
 were actively running, using their saved conversation and provider selection. The continuation
@@ -247,9 +257,116 @@ again. An assistant item that ends without any text does not add an empty respon
 Chat code blocks above 250,000 characters display their complete source as plain text,
 using the same highlighting limit as file previews. Find, Copy code, and soft wrap remain available.
 
+### Composer predictions
+
+Composer predictions show one predicted next message after a turn
+settles in the main chat view. The suggestion contains at most 320 characters of
+dimmed ghost text in the empty composer, followed by a `Tab` key chip. The ghost text wraps
+up to three rows and the composer grows to fit them, switching the single-row composer to
+its block layout like a draft that no longer fits one line; a longer suggestion ends with an
+ellipsis on the third row. Tab or an unmodified Right Arrow in the focused, empty composer
+inserts the full suggestion as an ordinary editable draft with the cursor at the end; Enter
+never accepts it, and nothing is ever sent automatically. Typing only hides the suggestion: it
+shows again when the composer is empty again for the same turn, and a request still running
+when the user starts typing keeps running. Accepting it, or a new turn, ends it.
+**Settings → Chat behavior → Show suggestions** (on by default) turns it off. The
+`server.generateComposerPrediction` RPC takes only the thread and turn ids and derives
+everything else from the read model: it reads the latest few exchanges of visible user and
+assistant text and generates through the isolated text-generation path on the chat's own
+provider instance. A Git-writing model on that instance takes precedence. Otherwise, Claude
+uses Sonnet 5.5 and Codex uses the default Git text-generation model. Other providers with
+text generation use the chat's model. The prediction uses the chosen model's lowest catalog
+effort. A chat without a stored provider instance id uses its provider's default instance, on
+the server and in the client.
+The result's `outcome` is `suggested`, `none` (the model had no suggestion), `unavailable`
+(a busy or moved-on thread or no usable route before generation), or `generation-unavailable`
+(generation may already have run without returning a usable result). The server logs one
+content-free reason code per miss. While the composer can show the suggestion, the client
+retries pre-generation misses after 2, 5, and 15 seconds. If generation may have run, a
+response was lost, or an older server omitted `outcome`, only the first request can be
+retried after 2 seconds. Unanswered turns can try again when the chat is reopened.
+Suggestions live in memory only. The window's session storage remembers when a suggestion
+was accepted or the model had none. Older session data also treated failed attempts as
+settled, so the new storage starts fresh. This can also make previously accepted turns eligible again.
+The `server.getEnvironment` descriptor advertises RPC support as
+`capabilities.composerPredictions`. Older servers may omit the capability.
+
+### Message trail sound
+
+Message trail sound is opt-in under **Settings → Chat → Message trail sound**
+on macOS desktop. It follows system audio (macOS 14.2+),
+the microphone, or both. The desktop IPC handler refuses other platforms,
+and the web hides the selector on hosts without a supported desktop bridge.
+Only loudness levels are sent to the trail, and the reader stops when the
+visible trail no longer subscribes. First use can request macOS audio access.
+
+### Artifacts
+
+Ask a provider with Synara thread tools to “make a local website from this
+report, with tabs for results and methods.” A local HTML website is available
+without Alto. **Open** on the chat card previews the page in the right dock on
+desktop. Ask for changes in chat or use **Export HTML** to save a file. The
+agent can show a self-contained HTML page with `synara_show_visual` and
+`website=local`, then retrieve that copy with `synara_read_website`. Ordinary
+inline charts and workspace files keep their normal behavior.
+
+**Make public** opens a sharing confirmation for Alto subscribers. Synara
+creates a private Artifact from the selected local page. Only **Publish page**
+uploads it. Closing the confirmation leaves the draft private. You can also
+ask “Turn this website into an artifact so I can publish it.” A provider can
+pass the local page’s ID to `synara_write_artifact` as
+`localVisualId`. Conversion preserves the original and never publishes. Without
+Alto, **Make public** opens a dialog with **Keep local** and **Upgrade to Alto**.
+Neither action converts the page or uploads its contents. An explicit
+request to share without Alto can show the same local-only explanation with
+`website=share`.
+
+For a new Artifact, ask for a shareable report directly. The page opens in
+the desktop chat’s right dock. **Open** brings back its latest revision.
+Select **Comment on an element**, click the part you want to change, and choose
+**Add to chat**. The comment appears in the composer for you to review and send.
+
+The agent creates a private draft using `synara_write_artifact`. It can read the
+current revision with `synara_read_artifact` and supply that revision when editing.
+Drafts belong to the chat, account, workspace and execution host. Use a single
+self-contained HTML file with inline CSS and scripts, or JSX defining `App` with
+the supplied React runtime. External assets, packages and network requests are
+blocked. The draft limit is 256 KiB including JSON escaping.
+
+**Share → Publish page** uploads the displayed revision to the
+[account service](../apps/api/README.md#artifact-publications). Hosted links use
+`https://artifacts.trysynara.com/a/<uuid>`. Anyone with the link can view its content, inspect the embedded data and interact with controls
+without signing in. Each visit starts with fresh state. Only the creator can
+publish changes. Review all embedded data before publishing. The chat and
+element comments stay private unless you include them in the page itself.
+
+Edits stay private until you choose **Update public page**, which keeps the link.
+**Revoke link** disables future visits. Publishing again creates a fresh link.
+Revoke before deleting the chat, since deleting a local draft leaves the public
+snapshot online and removes the chat’s sharing controls.
+
+On a paired iPhone, **Open** shows the local website full screen. A local
+pairing can preview websites without Alto. Managing private Artifacts and
+links requires a verified Remote connection for the creator’s account.
+The computer checks the current account and subscription before publishing.
+**Comment** adds a proposed edit to the composer for review.
+
+For development, choose **Preview website** in the chat menu or tap an HTTP
+localhost link with an explicit port. The paired computer must be online and
+the listener must run inside the chat’s project or worktree. This preview
+supports read-only HTTP requests for the selected server, up to 3 MiB per
+resource. Use **Reload** after edits. Redirects, cookies, external assets,
+WebSockets and form submissions are unavailable. A live server is never
+published. To share a result, ask for a self-contained website in chat.
+
+If Alto expires, signed-in creators can still open and export their local copy
+and revoke a link. Editing an Artifact, commenting and publishing require Alto.
+Public hosting pauses after the renewal grace period and resumes when the
+account regains access, unless the creator revoked the link.
+
 ### Inline visuals
 
-In Synara and Synara Beta, an agent can answer with a visual inside its reply: headline numbers, a bar or
+In Synara, an agent can answer with a visual inside its reply: headline numbers, a bar or
 line chart, a table, a side-by-side comparison, a checklist or step list, a note, a small
 calculator, follow-up choices, or tabs that combine them. Ask for one ("show this as a chart") and
 the agent calls the `synara_show_visual` tool, then places the visual in its answer like a
@@ -365,7 +482,7 @@ When due, the thread returns to recent activity and Synara shows a reminder usin
 your notification settings. If Synara and its server are closed, the overdue
 reminder is recovered when they start again.
 
-In Stable and Beta, **Auto-fix CI** in the Environment panel's pull request menu watches open PRs
+**Auto-fix CI** in the Environment panel's pull request menu watches open PRs
 for this chat, including other PRs in its stack. One chat can own the active watch for a
 PR. A paused watch releases ownership; resuming it requires that no other chat owns it.
 The server checks every minute and starts at most one fix turn for each failing commit,
@@ -770,7 +887,8 @@ exiting one terminal leaves the others running. Dock tabs and session identities
 are restored after reload. Ordinary terminals have no nested tabs, groups, or
 splits. Opening the main-view terminal again focuses its existing session.
 The right dock remembers its resized width per chat across thread switches,
-panel tab changes, closing and reopening the dock, and reloads. When a smaller
+panel tab changes, closing and reopening the dock, and reloads. Closing the last
+tab collapses the dock. When a smaller
 window cannot fit that width beside the composer, the dock temporarily uses its
 opening width and restores the saved resize when space returns.
 Project actions run in their own terminals below the right dock, using the
