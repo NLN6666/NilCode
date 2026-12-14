@@ -235,6 +235,46 @@ layer("reconcileMigrationLineage", (it) => {
     }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
   );
 
+  it.effect("keeps a Parallel tasks choice made after released main ran migration 157", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      // Released main 2.2.0 recorded Mates work at 148-157, where this fork has other migrations.
+      const releasedMain: ReadonlyArray<readonly [number, string]> = [
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
+        [151, "InboxChatRecaps"],
+        [152, "ImportedScopedAuth"],
+        [153, "ArchivedAntigravityUsageIdentity"],
+        [154, "AutomationWatchGate"],
+        [155, "MateMemoryCapture"],
+        [156, "ShellSnapshotRevision"],
+        [157, "MateParallelTasks"],
+      ];
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 148`;
+      for (const [id, name] of releasedMain) {
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
+      }
+      // Migration 157 already lifted the old default of 3; the user then chose 3 again.
+      yield* sql`DELETE FROM mate_settings`;
+      yield* sql`INSERT INTO mate_settings (id, settings_json, updated_at)
+        VALUES (1, '{"maxParallelTasks":3}', '2026-12-13T00:00:00.000Z')`;
+
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT settings_json AS settings FROM mate_settings`,
+        [{ settings: '{"maxParallelTasks":3}' }],
+      );
+      assert.deepStrictEqual(
+        (yield* trackerRows(sql)).map((row) => [row.migration_id, row.name]),
+        migrationEntries.map(([id, name]) => [id, name]),
+      );
+      assert.deepStrictEqual(yield* sql`SELECT name FROM migration_replay_markers`, []);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
+  );
+
   it.effect("leaves a healthy tracker alone", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

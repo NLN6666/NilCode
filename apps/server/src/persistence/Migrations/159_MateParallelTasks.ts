@@ -5,6 +5,9 @@
 //          move: a mate cap of 1 becomes the mate ceiling (12) and a stored Parallel tasks of 3
 //          becomes the new default (8). Any other stored value is kept. Ordinary Hubs and
 //          damaged JSON are left untouched, and running the statements again changes nothing.
+//          A database that already ran this migration under its released id 157 is replayed here
+//          only because the id moved; the lineage repair leaves a marker, and the replay then
+//          rewrites nothing so a value the user picked since (a Parallel tasks of 3) survives.
 //          Builds that support at most migration 158 require a compatible backup to roll back.
 // Layer: Persistence migration
 
@@ -19,6 +22,19 @@ const PARALLEL_TASKS = 8;
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
+  const markers = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_replay_markers'
+  `;
+  if (markers.length > 0) {
+    const applied = yield* sql<{ readonly name: string }>`
+      SELECT name FROM migration_replay_markers WHERE name = 'MateParallelTasks'
+    `;
+    if (applied.length > 0) {
+      yield* sql`DELETE FROM migration_replay_markers WHERE name = 'MateParallelTasks'`;
+      return;
+    }
+  }
 
   // CASE keeps json_extract away from malformed rows, which would otherwise abort startup.
   yield* sql`

@@ -484,6 +484,12 @@ export interface MigrationLineageAlias {
   readonly historicalName: string;
   readonly currentId: number;
   readonly historicalSlotRequiresRerun: boolean;
+  /**
+   * The replay at the current id must not rewrite stored values: the historical
+   * migration already ran, and the reconciler leaves a `migration_replay_markers`
+   * row for the replayed migration to find.
+   */
+  readonly replayMustNotRewriteData?: boolean;
 }
 
 export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
@@ -680,6 +686,8 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     historicalName: "MateParallelTasks",
     currentId: 159,
     historicalSlotRequiresRerun: true,
+    // Replaying it would reset a Parallel tasks value the user picked after the original run.
+    replayMustNotRewriteData: true,
   },
 ];
 
@@ -815,9 +823,8 @@ export const reconcileMigrationLineage = Effect.gen(function* () {
   // longer occupies. That is a tracker-metadata problem, not a foreign lineage:
   // repair the affected rows in place and leave every other row untouched, so
   // the migrator still runs exactly the migrations this database has not seen.
-  const aliasRepairs = planMigrationLineageAliasRepairs(
-    new Map(recorded.map((row) => [row.migration_id, row.name])),
-  );
+  const recordedNamesBeforeAliasRepair = new Map(recorded.map((row) => [row.migration_id, row.name]));
+  const aliasRepairs = planMigrationLineageAliasRepairs(recordedNamesBeforeAliasRepair);
   if (aliasRepairs.length > 0) {
     yield* Effect.logInfo(
       "Migration tracker records a renumbered Synara migration; repairing tracker metadata in place",
@@ -830,18 +837,40 @@ export const reconcileMigrationLineage = Effect.gen(function* () {
         ),
       }),
     );
-    yield* Effect.forEach(
-      aliasRepairs,
-      (repair) =>
-        repair.kind === "rename"
-          ? sql`
-              UPDATE effect_sql_migrations
-              SET name = ${repair.name}
-              WHERE migration_id = ${repair.migrationId}
-            `
-          : sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${repair.migrationId}`,
-      { discard: true },
-    ).pipe(sql.withTransaction);
+    // Removing a historical row makes the migrator replay its migration at the
+    // new id. Most replays are idempotent, but a migration that rewrites values
+    // would also overwrite choices made after the original run, so the fact that
+    // it already ran is kept here for the replay to read.
+    const alreadyApplied = aliasRepairs.flatMap((repair) =>
+      repair.kind === "remove"
+        ? MIGRATION_LINEAGE_ALIASES.filter(
+            (alias) =>
+              alias.historicalId === repair.migrationId &&
+              recordedNamesBeforeAliasRepair.get(alias.historicalId) === alias.historicalName &&
+              alias.replayMustNotRewriteData === true,
+          ).map((alias) => alias.historicalName)
+        : [],
+    );
+    yield* Effect.gen(function* () {
+      if (alreadyApplied.length > 0) {
+        yield* sql`CREATE TABLE IF NOT EXISTS migration_replay_markers (name TEXT PRIMARY KEY)`;
+        for (const name of alreadyApplied) {
+          yield* sql`INSERT OR IGNORE INTO migration_replay_markers (name) VALUES (${name})`;
+        }
+      }
+      yield* Effect.forEach(
+        aliasRepairs,
+        (repair) =>
+          repair.kind === "rename"
+            ? sql`
+                UPDATE effect_sql_migrations
+                SET name = ${repair.name}
+                WHERE migration_id = ${repair.migrationId}
+              `
+            : sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${repair.migrationId}`,
+        { discard: true },
+      );
+    }).pipe(sql.withTransaction);
     recorded = yield* sql<{ readonly migration_id: number; readonly name: string }>`
       SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
     `;
