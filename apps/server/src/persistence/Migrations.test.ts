@@ -34,6 +34,21 @@ import { SqlitePersistenceMemory } from "./Layers/Sqlite.ts";
 
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
 
+// Migrations 150-159 as this fork numbers them. Written out instead of read from the
+// production registry so a renumbering or a missing entry fails these expectations.
+const MATES_ERA_MIGRATIONS: ReadonlyArray<readonly [number, string]> = [
+  [150, "SynMate"],
+  [151, "SynMateMessageState"],
+  [152, "SynMateApprovalRules"],
+  [153, "InboxChatRecaps"],
+  [154, "ImportedScopedAuth"],
+  [155, "ArchivedAntigravityUsageIdentity"],
+  [156, "AutomationWatchGate"],
+  [157, "MateMemoryCapture"],
+  [158, "ShellSnapshotRevision"],
+  [159, "MateParallelTasks"],
+];
+
 const trackerRows = (sql: SqlClient.SqlClient) =>
   sql<{ readonly migration_id: number; readonly name: string }>`
     SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
@@ -847,16 +862,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
-        [150, "SynMate"],
-        [151, "SynMateMessageState"],
-        [152, "SynMateApprovalRules"],
-        [153, "InboxChatRecaps"],
-        [154, "ImportedScopedAuth"],
-        [155, "ArchivedAntigravityUsageIdentity"],
-        [156, "AutomationWatchGate"],
-        [157, "MateMemoryCapture"],
-        [158, "ShellSnapshotRevision"],
-        [159, "MateParallelTasks"],
+        ...MATES_ERA_MIGRATIONS,
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -958,16 +964,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 147, name: "ProjectionThreadSessionSteering" },
           { migration_id: 148, name: "AgentGatewayOperationWaves" },
           { migration_id: 149, name: "ManagedAttachmentThumbnailQuota" },
-          { migration_id: 150, name: "SynMate" },
-          { migration_id: 151, name: "SynMateMessageState" },
-          { migration_id: 152, name: "SynMateApprovalRules" },
-          { migration_id: 153, name: "InboxChatRecaps" },
-          { migration_id: 154, name: "ImportedScopedAuth" },
-          { migration_id: 155, name: "ArchivedAntigravityUsageIdentity" },
-          { migration_id: 156, name: "AutomationWatchGate" },
-          { migration_id: 157, name: "MateMemoryCapture" },
-          { migration_id: 158, name: "ShellSnapshotRevision" },
-          { migration_id: 159, name: "MateParallelTasks" },
+          ...MATES_ERA_MIGRATIONS.map(([migration_id, name]) => ({ migration_id, name })),
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1149,16 +1146,7 @@ agentGatewayRetentionLegacyLayer(
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
-          [150, "SynMate"],
-          [151, "SynMateMessageState"],
-          [152, "SynMateApprovalRules"],
-          [153, "InboxChatRecaps"],
-          [154, "ImportedScopedAuth"],
-          [155, "ArchivedAntigravityUsageIdentity"],
-          [156, "AutomationWatchGate"],
-          [157, "MateMemoryCapture"],
-          [158, "ShellSnapshotRevision"],
-          [159, "MateParallelTasks"],
+          ...MATES_ERA_MIGRATIONS,
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1303,16 +1291,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
-        [150, "SynMate"],
-        [151, "SynMateMessageState"],
-        [152, "SynMateApprovalRules"],
-        [153, "InboxChatRecaps"],
-        [154, "ImportedScopedAuth"],
-        [155, "ArchivedAntigravityUsageIdentity"],
-        [156, "AutomationWatchGate"],
-        [157, "MateMemoryCapture"],
-        [158, "ShellSnapshotRevision"],
-        [159, "MateParallelTasks"],
+        ...MATES_ERA_MIGRATIONS,
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1398,16 +1377,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
-          [150, "SynMate"],
-          [151, "SynMateMessageState"],
-          [152, "SynMateApprovalRules"],
-          [153, "InboxChatRecaps"],
-          [154, "ImportedScopedAuth"],
-          [155, "ArchivedAntigravityUsageIdentity"],
-          [156, "AutomationWatchGate"],
-          [157, "MateMemoryCapture"],
-          [158, "ShellSnapshotRevision"],
-          [159, "MateParallelTasks"],
+          ...MATES_ERA_MIGRATIONS,
         ],
       );
 
@@ -1547,16 +1517,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
-        [150, "SynMate"],
-        [151, "SynMateMessageState"],
-        [152, "SynMateApprovalRules"],
-        [153, "InboxChatRecaps"],
-        [154, "ImportedScopedAuth"],
-        [155, "ArchivedAntigravityUsageIdentity"],
-        [156, "AutomationWatchGate"],
-        [157, "MateMemoryCapture"],
-        [158, "ShellSnapshotRevision"],
-        [159, "MateParallelTasks"],
+        ...MATES_ERA_MIGRATIONS,
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1638,16 +1599,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [147, "ProjectionThreadSessionSteering"],
           [148, "AgentGatewayOperationWaves"],
           [149, "ManagedAttachmentThumbnailQuota"],
-          [150, "SynMate"],
-          [151, "SynMateMessageState"],
-          [152, "SynMateApprovalRules"],
-          [153, "InboxChatRecaps"],
-          [154, "ImportedScopedAuth"],
-          [155, "ArchivedAntigravityUsageIdentity"],
-          [156, "AutomationWatchGate"],
-          [157, "MateMemoryCapture"],
-          [158, "ShellSnapshotRevision"],
-          [159, "MateParallelTasks"],
+          ...MATES_ERA_MIGRATIONS,
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`
@@ -2254,16 +2206,7 @@ describe("released analytics migration upgrades", () => {
         [147, "ProjectionThreadSessionSteering"],
         [148, "AgentGatewayOperationWaves"],
         [149, "ManagedAttachmentThumbnailQuota"],
-        [150, "SynMate"],
-        [151, "SynMateMessageState"],
-        [152, "SynMateApprovalRules"],
-        [153, "InboxChatRecaps"],
-        [154, "ImportedScopedAuth"],
-        [155, "ArchivedAntigravityUsageIdentity"],
-        [156, "AutomationWatchGate"],
-        [157, "MateMemoryCapture"],
-        [158, "ShellSnapshotRevision"],
-        [159, "MateParallelTasks"],
+        ...MATES_ERA_MIGRATIONS,
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT thread_id, advisor_enabled FROM projection_threads ORDER BY thread_id`,
@@ -2374,16 +2317,7 @@ describe("released analytics migration upgrades", () => {
             [147, "ProjectionThreadSessionSteering"],
             [148, "AgentGatewayOperationWaves"],
             [149, "ManagedAttachmentThumbnailQuota"],
-            [150, "SynMate"],
-            [151, "SynMateMessageState"],
-            [152, "SynMateApprovalRules"],
-            [153, "InboxChatRecaps"],
-            [154, "ImportedScopedAuth"],
-            [155, "ArchivedAntigravityUsageIdentity"],
-            [156, "AutomationWatchGate"],
-            [157, "MateMemoryCapture"],
-            [158, "ShellSnapshotRevision"],
-            [159, "MateParallelTasks"],
+            ...MATES_ERA_MIGRATIONS,
           ]);
           // Migration 155 adds the Antigravity digest column; archived rows keep it NULL.
           assert.deepStrictEqual(
