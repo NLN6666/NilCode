@@ -514,12 +514,13 @@ function probeCodexVersion(
     });
     let output = "";
     let settled = false;
-    const finish = (error?: Error) => {
+    const finish = (error?: Error, exitCode?: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
-      const version = error ? null : parseCodexCliVersion(output);
+      // Like the git text-generation probe, only a clean exit vouches for the output.
+      const version = error || exitCode !== 0 ? null : parseCodexCliVersion(output);
       if (version !== null && isCodexCliVersionSupported(version)) {
         resolve(version);
         return;
@@ -536,7 +537,7 @@ function probeCodexVersion(
     child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
     child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
     child.on("error", (error) => finish(error));
-    child.on("close", () => finish());
+    child.on("close", (code: number | null) => finish(undefined, code));
   });
 }
 

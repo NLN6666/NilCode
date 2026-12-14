@@ -118,9 +118,11 @@ function fakeChild(onRequest?: (request: Request, child: FakeChild) => void): Fa
   return child;
 }
 
+let versionProbeExitCode = 0;
+
 function versionProbeChild(): FakeChild {
-  const child = fakeChild(() => undefined);
-  setImmediate(() => child.finish(0, "codex-cli 0.125.0\n"));
+  const child = Object.assign(fakeChild(() => undefined), { kill: vi.fn() });
+  setImmediate(() => child.finish(versionProbeExitCode, "codex-cli 0.125.0\n"));
   return child;
 }
 
@@ -203,6 +205,7 @@ let resolveSpawned: () => void;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  versionProbeExitCode = 0;
   sourceHome = mkdtempSync(join(tmpdir(), "synara-advisor-inference-test-"));
   selectedChild = codexChild();
   launch = undefined;
@@ -375,6 +378,12 @@ describe("AdvisorInference", () => {
     expect(await run()).toBeNull();
     selectedChild = codexChild({ ackTurnId: "different-turn" });
     expect(await run()).toBeNull();
+  });
+
+  it("does not start the app server when the version probe exits non-zero", async () => {
+    versionProbeExitCode = 1;
+    expect(await run()).toBeNull();
+    expect(runtime.spawn.mock.calls.map(([, args]) => args[0])).toEqual(["--version"]);
   });
 
   it("never services a provider tool or approval request", async () => {
